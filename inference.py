@@ -1,5 +1,7 @@
 from functools import partial
 import reliability
+import checkpoint
+from contextlib import nullcontext
 from llm_router import get_llm_response_async, get_llm_responses_batch_async
 import asyncio
 import re
@@ -424,47 +426,79 @@ async def main(args):
     os.makedirs(result_dir, exist_ok=True)
 
     result_dir = os.path.join(result_dir, run_name)
-    os.makedirs(result_dir, exist_ok=False)
+    resume = getattr(args, "resume", False)
+    venus = args.dataset == 'ASAP2'
+    if resume and not venus:
+        raise ValueError("Checkpoint resume is only supported for ASAP2")
+    if not resume:
+        os.makedirs(result_dir, exist_ok=False)
+    elif not os.path.isdir(result_dir):
+        raise FileNotFoundError(result_dir)
 
-    log_path = None
-    if args.dataset == 'ASAP2':
-        reliability.write_config(result_dir, reliability.run_config(args))
-        log_path = os.path.join(result_dir, 'scoring.jsonl')
-    score_rubric = partial(evaluate_on_rubric, log_path=log_path)
+    with checkpoint.exclusive_writer(result_dir) if venus else nullcontext():
+        await optimize(args, result_dir, model_name, params, revision_params,
+                       train_data, evaluation_prompt, current_rubric, seed, resume)
 
-    os.makedirs(os.path.join(result_dir, 'rubric_evolutions'), exist_ok=True)
-    os.makedirs(os.path.join(result_dir, 'best_rubric'), exist_ok=True)
+
+async def optimize(args, result_dir, model_name, params, revision_params,
+                   train_data, evaluation_prompt, current_rubric, seed, resume):
+    venus = args.dataset == 'ASAP2'
+    rng = random.Random(seed)
+    config = None
+    next_round = 0
+    if venus:
+        config = checkpoint.enrich_config(reliability.run_config(args), ASYNC_BATCH_SIZE, ASYNC_CONCURRENCY)
+        if resume:
+            state = checkpoint.load(result_dir, config, rng)
+            config = state["config"]
+            next_round = state["next_round"]
+        else:
+            reliability.write_config(result_dir, config)
+            checkpoint.save(result_dir, config, 0, [], None, None, rng, "pending_baseline")
 
     max_evolution_steps = args.iteration
     batch_sizes = args.batch_sizes
     monte_carlo_runs = args.monte_carlo_runs
-    best_train_accuracy = 0.0
-    best_train_qwk = -1.0
-    best_rubric = current_rubric
-    _, train_accuracy, train_qwk = await score_rubric(model_name, params, train_data, current_rubric, evaluation_prompt, args.dataset)
-
-    if train_qwk is None:
-        raise ValueError("Initial rubric QWK is undefined; see scoring.jsonl")
-    # save the current rubric
-    with open(os.path.join(result_dir, 'initial_rubric.txt'), 'w', encoding="utf-8") as f:
-        f.write(current_rubric)
-    with open(os.path.join(result_dir, 'best_rubric.txt'), 'w', encoding="utf-8") as f:
-        f.write(current_rubric) # initially the best rubric is the current rubric
-    # save the train score
-    with open(os.path.join(result_dir, 'train_score.txt'), 'w', encoding="utf-8") as f:
-        f.write(f"Step 0, Training Accuracy: {train_accuracy}\n")
-        f.write(f"Step 0, Training QWK: {train_qwk}\n")
-    with open(os.path.join(result_dir, 'train_accuracy.txt'), 'w', encoding="utf-8") as f:
-        f.write(f"{train_accuracy}\n")
-    with open(os.path.join(result_dir, 'train_qwk.txt'), 'w', encoding="utf-8") as f:
-        f.write(f"{train_qwk}\n")
-
-    best_train_accuracy = train_accuracy
-    best_train_qwk = train_qwk
     rubric_candidates = []
-    top_k_candidates = []
-    top_k_candidates.append((current_rubric, train_qwk, train_accuracy))  # (rubric, qwk, accuracy)
-    for step in range(max_evolution_steps):
+    if next_round:
+        top_k_candidates = state["top_k"]
+        best_rubric = state["best_rubric"]
+        best_train_qwk = state["best_qwk"]
+        checkpoint.atomic_write(os.path.join(result_dir, 'best_rubric.txt'), best_rubric)
+    else:
+        phase_dir = checkpoint.begin_phase(result_dir, 0) if venus else result_dir
+        log_path = os.path.join(phase_dir, 'scoring.jsonl') if venus else None
+        score_rubric = partial(evaluate_on_rubric, log_path=log_path)
+        os.makedirs(os.path.join(phase_dir, 'rubric_evolutions'), exist_ok=True)
+        os.makedirs(os.path.join(phase_dir, 'best_rubric'), exist_ok=True)
+        _, train_accuracy, train_qwk = await score_rubric(model_name, params, train_data, current_rubric, evaluation_prompt, args.dataset)
+
+        if train_qwk is None:
+            raise ValueError("Initial rubric QWK is undefined; see the current round scoring.jsonl")
+        # save the current rubric
+        with open(os.path.join(phase_dir, 'initial_rubric.txt'), 'w', encoding="utf-8") as f:
+            f.write(current_rubric)
+        # save the train score
+        with open(os.path.join(phase_dir, 'train_score.txt'), 'w', encoding="utf-8") as f:
+            f.write(f"Step 0, Training Accuracy: {train_accuracy}\n")
+            f.write(f"Step 0, Training QWK: {train_qwk}\n")
+        with open(os.path.join(phase_dir, 'train_accuracy.txt'), 'w', encoding="utf-8") as f:
+            f.write(f"{train_accuracy}\n")
+        with open(os.path.join(phase_dir, 'train_qwk.txt'), 'w', encoding="utf-8") as f:
+            f.write(f"{train_qwk}\n")
+
+        top_k_candidates = [(current_rubric, train_qwk, train_accuracy)]
+        best_rubric = current_rubric
+        best_train_qwk = train_qwk
+        if venus:
+            checkpoint.save(result_dir, config, 1, top_k_candidates, best_rubric, best_train_qwk, rng, "scored")
+        checkpoint.atomic_write(os.path.join(result_dir, 'best_rubric.txt'), best_rubric)
+        next_round = 1
+
+    for step in range(next_round - 1, max_evolution_steps):
+        phase_dir = checkpoint.begin_phase(result_dir, step + 1) if venus else result_dir
+        log_path = os.path.join(phase_dir, 'scoring.jsonl') if venus else None
+        score_rubric = partial(evaluate_on_rubric, log_path=log_path)
         async def evolve_rubrics_for_candidate(step_idx, mc_idx, k_idx, candidate_rubric):
             train_responses, _, _ = await score_rubric(
                 model_name, params, train_data, candidate_rubric, evaluation_prompt, args.dataset
@@ -497,7 +531,7 @@ async def main(args):
                     failed_responses_batch, failed_examples_batch, args.dataset, args.with_rationale
                 )
                 if log_path is not None:
-                    reliability.append_records(os.path.join(result_dir, 'sampling.jsonl'), [{
+                    reliability.append_records(os.path.join(phase_dir, 'sampling.jsonl'), [{
                         "step": step_idx + 1, "trial": mc_idx, "parent_rank": k_idx + 1,
                         "parent_rubric_version": reliability.rubric_version(candidate_rubric),
                         "mode": args.sampling, "seed": derived_seed, "batch_size": batch_size,
@@ -526,7 +560,7 @@ async def main(args):
                     return None
                 print("New Rubric proposed:")
                 output_path = os.path.join(
-                    result_dir,
+                    phase_dir,
                     'rubric_evolutions',
                     f'step_{step_idx+1}_mc_{mc_idx}_bs_{batch_size}_top{k_idx+1}.txt'
                 )
@@ -569,6 +603,9 @@ async def main(args):
         # evolve_results = await asyncio.gather(*evolve_tasks) # it easily exceeds rate limits
         if evolved_count == 0:
             print("No new rubrics evolved in this step.")
+            if venus:
+                checkpoint.atomic_write(os.path.join(phase_dir, "status.txt"), "No new candidates\n")
+                checkpoint.save(result_dir, config, step + 2, top_k_candidates, best_rubric, best_train_qwk, rng, "no_candidates")
             continue
         for (candidate, _, _) in top_k_candidates:
             rubric_candidates.append(candidate)  # keep previous top candidates
@@ -616,29 +653,30 @@ async def main(args):
 
         for k in range(len(top_k_candidates)):
             new_rubric, best_candidate_qwk, accuracy_of_best_candidate = top_k_candidates[k]
-            with open(os.path.join(result_dir, 'best_rubric', f'step_{step+1}_top{k+1}.txt'), 'w', encoding="utf-8") as f:
+            with open(os.path.join(phase_dir, 'best_rubric', f'step_{step+1}_top{k+1}.txt'), 'w', encoding="utf-8") as f:
                 f.write(new_rubric)
         
-        with open(os.path.join(result_dir, 'train_score_top_candidates.txt'), 'a', encoding="utf-8") as f:
+        with open(os.path.join(phase_dir, 'train_score_top_candidates.txt'), 'a', encoding="utf-8") as f:
             for k in range(len(top_k_candidates)):
                 new_rubric, best_candidate_qwk, accuracy_of_best_candidate = top_k_candidates[k]
                 f.write(f"Step {step+1}, Top {k+1} Candidate, Training Accuracy: {accuracy_of_best_candidate}\n")
                 f.write(f"Step {step+1}, Top {k+1} Candidate, Training QWK: {best_candidate_qwk}\n")
         best_candidate_qwk, accuracy_of_best_candidate = top_k_candidates[0][1], top_k_candidates[0][2]
-        with open(os.path.join(result_dir, 'train_accuracy.txt'), 'a', encoding="utf-8") as f:
+        with open(os.path.join(phase_dir, 'train_accuracy.txt'), 'a', encoding="utf-8") as f:
             f.write(f"{accuracy_of_best_candidate}\n")
-        with open(os.path.join(result_dir, 'train_qwk.txt'), 'a', encoding="utf-8") as f:
+        with open(os.path.join(phase_dir, 'train_qwk.txt'), 'a', encoding="utf-8") as f:
             f.write(f"{best_candidate_qwk}\n")
-        with open(os.path.join(result_dir, 'train_score.txt'), 'a', encoding="utf-8") as f:
+        with open(os.path.join(phase_dir, 'train_score.txt'), 'a', encoding="utf-8") as f:
             f.write(f"Step {step+1}, Training Accuracy (best candidate): {accuracy_of_best_candidate}\n")
             f.write(f"Step {step+1}, Training QWK (best candidate): {best_candidate_qwk}\n")
 
         if best_candidate_qwk > best_train_qwk:
             best_train_qwk = best_candidate_qwk
             best_rubric = top_k_candidates[0][0]
-            with open(os.path.join(result_dir, 'best_rubric.txt'), 'w', encoding="utf-8") as f:
-                f.write(best_rubric)
-    
+        if venus:
+            checkpoint.save(result_dir, config, step + 2, top_k_candidates, best_rubric, best_train_qwk, rng, "scored")
+        checkpoint.atomic_write(os.path.join(result_dir, 'best_rubric.txt'), best_rubric)
+
 
 if __name__ == "__main__":
     import argparse
@@ -661,6 +699,7 @@ if __name__ == "__main__":
     parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1','ASAP2'])
     parser.add_argument('--api_params', type=str, default=None)
     parser.add_argument('--train_size', type=int, default=100)
+    parser.add_argument('--resume', action='store_true')
     parser.add_argument('--sampling', choices=['original', 'corrected'], default='original')
     parser.add_argument('--batch_sizes', type=positive_int, nargs='+', default=[4, 8, 12])
     parser.add_argument('--monte_carlo_runs', type=positive_int, default=1)

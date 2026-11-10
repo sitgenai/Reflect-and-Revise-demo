@@ -103,11 +103,18 @@ async def main(args):
             if args.dataset == 'ASAP2':
                 from pathlib import Path
                 training = json.loads(Path(rubric_path).with_name("run_config.json").read_text(encoding="utf-8"))
+                checkpoint_path = Path(rubric_path).with_name("checkpoint.json")
+                if checkpoint_path.exists():
+                    state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+                    if state["next_round"] != training["arguments"]["iteration"] + 1:
+                        raise ValueError("Optimization has unfinished rounds")
+                    current_rubric = state["best_rubric"]
                 for key in ("split_sha256", "runtime", "scoring_params"):
                     if training[key] != config[key]:
                         raise ValueError(f"Training and evaluation differ in {key}")
-            with open(rubric_path, 'r', encoding="utf-8") as f:
-                current_rubric = f.read()
+            if args.dataset != 'ASAP2' or not checkpoint_path.exists():
+                with open(rubric_path, 'r', encoding="utf-8") as f:
+                    current_rubric = f.read()
         else:
             raise ValueError(f"No rubric found for dataset={args.dataset}, model_name={args.model_name}, method={args.optimize_method}, seed_prompt={args.seed_prompt}")
 
