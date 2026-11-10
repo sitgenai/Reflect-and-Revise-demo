@@ -8,7 +8,7 @@ from agent_prompts import EVALUATION_PROMPT, PROMPT_FOR_EVOLUTION_WITH_RATIONALE
 
 from utils import prepare_ets_dataset, prepare_asap_dataset, prepare_asap2_dataset
 from sklearn.metrics import cohen_kappa_score
-import shutil
+import json
 ASYNC_BATCH_SIZE = int(os.getenv("ASYNC_BATCH_SIZE", "100"))
 ASYNC_CONCURRENCY = int(os.getenv("ASYNC_CONCURRENCY", "40"))
 
@@ -379,7 +379,7 @@ async def main(args):
 
 
     model_name = args.model_name
-    params = eval(args.api_params)
+    params = json.loads(args.api_params)
     trial = args.trial
     if trial == '0':
         result_dir = './optimization_results'
@@ -388,21 +388,17 @@ async def main(args):
         result_dir = f'./optimization_trials/trial_{trial}'
     batch_sizes_tag = "-".join(map(str, args.batch_sizes))
     run_name = f'{args.optimize_method.split("_")[0]}_{args.seed_prompt}_{args.with_rationale}_train{args.train_size}_iteration{args.iteration}_top{args.top_k}_bs{batch_sizes_tag}_mc{args.monte_carlo_runs}'
-    params["user"] = f"{args.dataset}_{model_name.replace('/', '_')}_{run_name}"
+    params["user"] = f"{args.dataset}_{model_name.replace('/', '_').replace(':', '_')}_{run_name}"
 
     os.makedirs(result_dir, exist_ok=True)
     result_dir = os.path.join(result_dir, args.dataset)
     os.makedirs(result_dir, exist_ok=True)
-    result_model_name = model_name.replace('/', '_')
+    result_model_name = model_name.replace('/', '_').replace(':', '_')
     result_dir = os.path.join(result_dir, result_model_name)
     os.makedirs(result_dir, exist_ok=True)
 
     result_dir = os.path.join(result_dir, run_name)
-    os.makedirs(result_dir, exist_ok=True)
-    #remove if exists
-    if os.path.exists(result_dir):
-        shutil.rmtree(result_dir)
-    os.makedirs(result_dir, exist_ok=True)
+    os.makedirs(result_dir, exist_ok=False)
 
     os.makedirs(os.path.join(result_dir, 'rubric_evolutions'), exist_ok=True)
     os.makedirs(os.path.join(result_dir, 'best_rubric'), exist_ok=True)
@@ -416,17 +412,17 @@ async def main(args):
     _, train_accuracy, train_qwk = await evaluate_on_rubric(model_name, params, train_data, current_rubric, evaluation_prompt, args.dataset)
 
     # save the current rubric
-    with open(os.path.join(result_dir, 'initial_rubric.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'initial_rubric.txt'), 'w', encoding="utf-8") as f:
         f.write(current_rubric)
-    with open(os.path.join(result_dir, 'best_rubric.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'best_rubric.txt'), 'w', encoding="utf-8") as f:
         f.write(current_rubric) # initially the best rubric is the current rubric
     # save the train score
-    with open(os.path.join(result_dir, 'train_score.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'train_score.txt'), 'w', encoding="utf-8") as f:
         f.write(f"Step 0, Training Accuracy: {train_accuracy}\n")
         f.write(f"Step 0, Training QWK: {train_qwk}\n")
-    with open(os.path.join(result_dir, 'train_accuracy.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'train_accuracy.txt'), 'w', encoding="utf-8") as f:
         f.write(f"{train_accuracy}\n")
-    with open(os.path.join(result_dir, 'train_qwk.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'train_qwk.txt'), 'w', encoding="utf-8") as f:
         f.write(f"{train_qwk}\n")
 
     best_train_accuracy = train_accuracy
@@ -510,7 +506,7 @@ async def main(args):
                     'rubric_evolutions',
                     f'step_{step_idx+1}_mc_{mc_idx}_bs_{batch_size}_top{k_idx+1}.txt'
                 )
-                with open(output_path, 'w') as f:
+                with open(output_path, 'w', encoding="utf-8") as f:
                     f.write(new_rubric)
                 return new_rubric
 
@@ -594,27 +590,27 @@ async def main(args):
 
         for k in range(len(top_k_candidates)):
             new_rubric, best_candidate_qwk, accuracy_of_best_candidate = top_k_candidates[k]
-            with open(os.path.join(result_dir, 'best_rubric', f'step_{step+1}_top{k+1}.txt'), 'w') as f:
+            with open(os.path.join(result_dir, 'best_rubric', f'step_{step+1}_top{k+1}.txt'), 'w', encoding="utf-8") as f:
                 f.write(new_rubric)
         
-        with open(os.path.join(result_dir, 'train_score_top_candidates.txt'), 'a') as f:
+        with open(os.path.join(result_dir, 'train_score_top_candidates.txt'), 'a', encoding="utf-8") as f:
             for k in range(len(top_k_candidates)):
                 new_rubric, best_candidate_qwk, accuracy_of_best_candidate = top_k_candidates[k]
                 f.write(f"Step {step+1}, Top {k+1} Candidate, Training Accuracy: {accuracy_of_best_candidate}\n")
                 f.write(f"Step {step+1}, Top {k+1} Candidate, Training QWK: {best_candidate_qwk}\n")
         best_candidate_qwk, accuracy_of_best_candidate = top_k_candidates[0][1], top_k_candidates[0][2]
-        with open(os.path.join(result_dir, 'train_accuracy.txt'), 'a') as f:
+        with open(os.path.join(result_dir, 'train_accuracy.txt'), 'a', encoding="utf-8") as f:
             f.write(f"{accuracy_of_best_candidate}\n")
-        with open(os.path.join(result_dir, 'train_qwk.txt'), 'a') as f:
+        with open(os.path.join(result_dir, 'train_qwk.txt'), 'a', encoding="utf-8") as f:
             f.write(f"{best_candidate_qwk}\n")
-        with open(os.path.join(result_dir, 'train_score.txt'), 'a') as f:
+        with open(os.path.join(result_dir, 'train_score.txt'), 'a', encoding="utf-8") as f:
             f.write(f"Step {step+1}, Training Accuracy (best candidate): {accuracy_of_best_candidate}\n")
             f.write(f"Step {step+1}, Training QWK (best candidate): {best_candidate_qwk}\n")
 
         if best_candidate_qwk > best_train_qwk:
             best_train_qwk = best_candidate_qwk
             best_rubric = top_k_candidates[0][0]
-            with open(os.path.join(result_dir, 'best_rubric.txt'), 'w') as f:
+            with open(os.path.join(result_dir, 'best_rubric.txt'), 'w', encoding="utf-8") as f:
                 f.write(best_rubric)
     
 

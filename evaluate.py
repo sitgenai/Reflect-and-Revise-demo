@@ -1,5 +1,5 @@
 from inference import prepare_dataset, evaluate_on_rubric, ASYNC_BATCH_SIZE, get_llm_responses_batch_async, calculate_accuracy, calculate_qwk_for_batch, quality_to_desired_rating
-import shutil
+import json
 import asyncio
 import re
 import os
@@ -79,7 +79,7 @@ def return_inference_rubric_path(args, model_name):
         build_inference_run_name(args, include_sampling=False),  # backward compatibility
     ]
     for run_name in run_name_candidates:
-        candidate_dir = os.path.join(result_dir, args.dataset, model_name.replace('/', '_'), run_name)
+        candidate_dir = os.path.join(result_dir, args.dataset, model_name.replace('/', '_').replace(':', '_'), run_name)
         best_rubric_path = os.path.join(candidate_dir, 'best_rubric.txt')
         if os.path.exists(best_rubric_path):
             return best_rubric_path
@@ -88,12 +88,14 @@ def return_inference_rubric_path(args, model_name):
 
 async def main(args):
     evaluation_prompt, current_rubric, train_data, val_data, test_data = prepare_dataset(args.dataset, args.seed_prompt)
+    if args.test_size is not None:
+        test_data = test_data[:args.test_size]
     if args.optimize_method == 'no_optimize':
         pass  # use the provided rubric as is
     else:
         rubric_path = return_inference_rubric_path(args, args.model_name)
         if rubric_path is not None:
-            with open(rubric_path, 'r') as f:
+            with open(rubric_path, 'r', encoding="utf-8") as f:
                 current_rubric = f.read()
         else:
             raise ValueError(f"No rubric found for dataset={args.dataset}, model_name={args.model_name}, method={args.optimize_method}, seed_prompt={args.seed_prompt}")
@@ -110,7 +112,7 @@ async def main(args):
         
 
     model_name = args.model_name
-    params = eval(args.api_params)
+    params = json.loads(args.api_params)
     if args.trial == '0':
         result_dir = './evaluation_results'
     else:
@@ -120,7 +122,7 @@ async def main(args):
     os.makedirs(result_dir, exist_ok=True)
     result_dir = os.path.join(result_dir, args.dataset)
     os.makedirs(result_dir, exist_ok=True)
-    result_model_name = model_name.replace('/', '_')
+    result_model_name = model_name.replace('/', '_').replace(':', '_')
     result_dir = os.path.join(result_dir, result_model_name)
     os.makedirs(result_dir, exist_ok=True)
 
@@ -129,13 +131,9 @@ async def main(args):
     else:
         run_name = f'{args.method}_{args.optimize_method.split("_")[0]}_{args.seed_prompt}'
     result_dir = os.path.join(result_dir, run_name)
-    os.makedirs(result_dir, exist_ok=True)
-    #remove if exists
-    if os.path.exists(result_dir):
-        shutil.rmtree(result_dir)
-    os.makedirs(result_dir, exist_ok=True)
+    os.makedirs(result_dir, exist_ok=False)
     # save rubric
-    with open(os.path.join(result_dir, 'rubric.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'rubric.txt'), 'w', encoding="utf-8") as f:
         f.write(current_rubric)
     
     params['user'] = f'eval_{args.dataset}_{args.model_name.replace("/", "_")}_{run_name}'
@@ -160,14 +158,13 @@ async def main(args):
         }
         results.append(save_dict)
     # save results
-    import json
-    with open(os.path.join(result_dir, 'results.jsonl'), 'w') as f:
+    with open(os.path.join(result_dir, 'results.jsonl'), 'w', encoding="utf-8") as f:
         for r in results:
             f.write(json.dumps(r) + '\n')
     
-    with open(os.path.join(result_dir, 'accuracy.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'accuracy.txt'), 'w', encoding="utf-8") as f:
         f.write(str(test_accuracy))
-    with open(os.path.join(result_dir, 'qwk.txt'), 'w') as f:
+    with open(os.path.join(result_dir, 'qwk.txt'), 'w', encoding="utf-8") as f:
         f.write(str(test_qwk))
 
 if __name__ == "__main__":
@@ -188,6 +185,7 @@ if __name__ == "__main__":
     parser.add_argument('--model_name', type=str, default='openai/gpt-4.1')
     parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1', 'asap_2', 'asap_3', 'asap_4', 'asap_5', 'asap_6', 'asap_7', 'asap_8', 'ASAP2'])
     parser.add_argument('--api_params', type=str, default='{"temperature":0.8,"max_tokens":8192}')
+    parser.add_argument('--test_size', type=positive_int)
     parser.add_argument('--few_shot_num', type=int, default=4)
     parser.add_argument('--with_rationale', type=str, default='True', choices=['True', 'False'])
     parser.add_argument('--iteration', type=int, default=10)

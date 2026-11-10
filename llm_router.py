@@ -25,9 +25,9 @@ def _normalize_openrouter_user(config: dict[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 def get_llm_response(messages, model_name, config, verbose: bool = False, timeout: int = 60, max_retries: int = 3, retry_delay: float = 1.0):
-    url = "https://openrouter.ai/api/v1/chat/completions"
+    url = "http://localhost:11434/v1/chat/completions"
     headers = {
-        "Authorization": "Bearer " + os.getenv("OPENROUTER_API_KEY"),
+        "Authorization": "Bearer ollama",
         "Content-Type": "application/json",
     }
     config = _normalize_openrouter_user(config)
@@ -79,9 +79,9 @@ def get_llm_response(messages, model_name, config, verbose: bool = False, timeou
 
 
 async def get_llm_response_async(messages, model_name, config, session: "aiohttp.ClientSession | None" = None, timeout: int = 90, max_retries: int = 5, retry_delay: float = 1.0, concurrency: int | None = None):
-    url = "https://openrouter.ai/api/v1/chat/completions"
+    url = "http://localhost:11434/v1/chat/completions"
     headers = {
-        "Authorization": "Bearer " + os.getenv("OPENROUTER_API_KEY", ""),
+        "Authorization": "Bearer ollama " ,
         "Content-Type": "application/json",
     }
     config = _normalize_openrouter_user(config)
