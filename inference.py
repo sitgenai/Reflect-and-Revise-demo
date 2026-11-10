@@ -1,3 +1,5 @@
+from functools import partial
+import reliability
 from llm_router import get_llm_response_async, get_llm_responses_batch_async
 import asyncio
 import re
@@ -12,7 +14,9 @@ import json
 ASYNC_BATCH_SIZE = int(os.getenv("ASYNC_BATCH_SIZE", "100"))
 ASYNC_CONCURRENCY = int(os.getenv("ASYNC_CONCURRENCY", "40"))
 
-def parse_rating(response):
+def parse_rating(response, dataset=None):
+    if dataset == 'ASAP2':
+        return reliability.parse_venus_score(response)[0]
     # Find the substring after 'Rating:' and then extract all numbers from it
     after = re.search(r'Rating:\s*(.*)', response)
     if not after:
@@ -107,7 +111,7 @@ def quality_to_desired_rating(quality, dataset='ets'):
 
 def scoring(llm_judged_response, quality, dataset='ets'):
     rating = quality_to_rating(quality, dataset)
-    parsed_rating = parse_rating(llm_judged_response)
+    parsed_rating = parse_rating(llm_judged_response, dataset)
     parsed_rationale = parse_rationale(llm_judged_response)
     if parsed_rating is None:
         print(f"Could not parse rating from response: {llm_judged_response}")
@@ -204,6 +208,14 @@ def calculate_accuracy(model_responses, batch, dataset='ets'):
 
 
 def calculate_qwk_for_batch(model_responses, batch, dataset='ets'):
+    if dataset == 'ASAP2':
+        pairs = []
+        for response, essay in zip(model_responses, batch):
+            prediction = parse_rating(response, dataset)
+            if prediction is not None:
+                pairs.append((essay["answer"], prediction))
+        return reliability.venus_qwk(pairs, len(batch))
+
     y_true, y_pred = [], []
     valid_count = 0
     for i, model_response in enumerate(model_responses):
@@ -212,7 +224,7 @@ def calculate_qwk_for_batch(model_responses, batch, dataset='ets'):
             continue
         data = batch[i]
         true_score = quality_to_score_for_qwk(data["answer"], dataset)
-        pred_quality = rating_to_quality(parse_rating(model_response), dataset)
+        pred_quality = rating_to_quality(parse_rating(model_response, dataset), dataset)
         pred_score = quality_to_score_for_qwk(pred_quality, dataset)
         if true_score is not None and pred_score is not None:
             y_true.append(true_score)
@@ -228,7 +240,7 @@ def calculate_qwk_for_batch(model_responses, batch, dataset='ets'):
     return cohen_kappa_score(y_true, y_pred, weights='quadratic')
 
 
-async def evaluate_on_rubric(model_name, params, batch, rubric, evaluation_prompt, dataset):
+async def evaluate_on_rubric(model_name, params, batch, rubric, evaluation_prompt, dataset, *, log_path=None):
     for data in batch:
         if dataset == 'ASAP2':
             # essay_prompt = ASAP2_PROMPT.format(
@@ -242,7 +254,9 @@ async def evaluate_on_rubric(model_name, params, batch, rubric, evaluation_promp
             # )
             # data['messages'] = [{"role": "user", "content": prompt_for_llm}]
             
-            prompt_for_llm = EVALUATION_PROMPT_ASAP.format(
+            prompt_for_llm = EVALUATION_PROMPT_ASAP.replace(
+                "Rating: [<<<One integer score only.>>>]", "Rating: <one integer from 1 to 6, with no brackets or other text>"
+            ).format(
                 response=data["response"],
                 rubric=rubric,
             )
@@ -259,12 +273,12 @@ async def evaluate_on_rubric(model_name, params, batch, rubric, evaluation_promp
     batch_responses = []
     for i in range(0, len(batch), ASYNC_BATCH_SIZE):
         sub_batch = batch[i:i + ASYNC_BATCH_SIZE]
-        responses = await get_llm_responses_batch_async(
-            [data['messages'] for data in sub_batch],
-            model_name,
-            params,
-            concurrency=ASYNC_CONCURRENCY,
-        )
+        messages = [data['messages'] for data in sub_batch]
+        send = partial(get_llm_responses_batch_async, model_name=model_name, config=params, concurrency=ASYNC_CONCURRENCY)
+        if dataset == 'ASAP2' and log_path is not None:
+            responses = await reliability.score_batch(send, messages, sub_batch, rubric, parse_rationale, log_path)
+        else:
+            responses = await send(messages)
         batch_responses.extend(responses)
     accuracy = calculate_accuracy(batch_responses, batch, dataset)
     qwk = calculate_qwk_for_batch(batch_responses, batch, dataset)
@@ -291,14 +305,14 @@ def make_examples_for_rubric_evolution(model_responses, batch, dataset='ets', wi
         #         essay_prompt=essay_prompt,
         #         response=data["response"],
         #         rationale=parse_rationale(model_response),
-        #         rating=parse_rating(model_response),
+        #         rating=parse_rating(model_response, dataset),
         #         desired_rating=quality_to_desired_rating(data["answer"], dataset)
         #     ))
         # else:
         #     examples.append(EXAMPLE_FORMAT_WITHOUT_RATIONALE.format(
         #         essay_prompt=essay_prompt,
         #         response=data["response"],
-        #         rating=parse_rating(model_response),
+        #         rating=parse_rating(model_response, dataset),
         #         desired_rating=quality_to_desired_rating(data["answer"], dataset)
         #     ))
         if dataset == 'ASAP2':
@@ -306,13 +320,13 @@ def make_examples_for_rubric_evolution(model_responses, batch, dataset='ets', wi
                 examples.append(EXAMPLE_FORMAT_ASAP_WITH_RATIONALE.format(
                     response=data["response"],
                     rationale=parse_rationale(model_response),
-                    rating=parse_rating(model_response),
+                    rating=parse_rating(model_response, dataset),
                     desired_rating=quality_to_desired_rating(data["answer"], dataset)
                 ))
             else:
                 examples.append(EXAMPLE_FORMAT_ASAP_WITHOUT_RATIONALE.format(
                     response=data["response"],
-                    rating=parse_rating(model_response),
+                    rating=parse_rating(model_response, dataset),
                     desired_rating=quality_to_desired_rating(data["answer"], dataset)
                 ))
         else:
@@ -321,14 +335,14 @@ def make_examples_for_rubric_evolution(model_responses, batch, dataset='ets', wi
                     essay_prompt=data["essay_prompt"],
                     response=data["response"],
                     rationale=parse_rationale(model_response),
-                    rating=parse_rating(model_response),
+                    rating=parse_rating(model_response, dataset),
                     desired_rating=quality_to_desired_rating(data["answer"], dataset)
                 ))
             else:
                 examples.append(EXAMPLE_FORMAT_WITHOUT_RATIONALE.format(
                     essay_prompt=data["essay_prompt"],
                     response=data["response"],
-                    rating=parse_rating(model_response),
+                    rating=parse_rating(model_response, dataset),
                     desired_rating=quality_to_desired_rating(data["answer"], dataset)
                 ))
     return examples
@@ -365,21 +379,33 @@ async def main(args):
         # TODO: implement self-generated rubric initialization
         pass
 
-    seed = 1
-    random.seed(seed)
-    random.shuffle(train_data)
-    train_data = copy.deepcopy(train_data[:args.train_size])
-    if len(train_data) < 100:
-        # upsample to 3x at maximum or until exceeding 100 samples
-        train_original_data = copy.deepcopy(train_data)
-        upsample_times = 0
-        while len(train_data) < 100 and upsample_times < 2:
-            train_data.extend(copy.deepcopy(train_original_data))
-            upsample_times += 1
+    seed = reliability.SEED
+    if args.dataset == 'ASAP2':
+        if args.train_size != len(train_data):
+            raise ValueError("ASAP2 uses the pinned 100-essay Venus optimization split")
+    else:
+        random.seed(seed)
+        random.shuffle(train_data)
+        train_data = copy.deepcopy(train_data[:args.train_size])
+        if len(train_data) < 100:
+            # upsample to 3x at maximum or until exceeding 100 samples
+            train_original_data = copy.deepcopy(train_data)
+            upsample_times = 0
+            while len(train_data) < 100 and upsample_times < 2:
+                train_data.extend(copy.deepcopy(train_original_data))
+                upsample_times += 1
 
 
     model_name = args.model_name
-    params = json.loads(args.api_params)
+    params = json.loads(args.api_params) if args.api_params else {"temperature": 1.0, "max_tokens": 8192}
+    revision_params = params
+    if args.dataset == 'ASAP2':
+        if args.api_params is not None:
+            raise ValueError("Venus generation parameters are fixed in reliability.py")
+        if len(set(args.batch_sizes)) != len(args.batch_sizes):
+            raise ValueError("Batch sizes must be unique")
+        params = reliability.SCORING_PARAMS.copy()
+        revision_params = reliability.REVISION_PARAMS.copy()
     trial = args.trial
     if trial == '0':
         result_dir = './optimization_results'
@@ -400,6 +426,12 @@ async def main(args):
     result_dir = os.path.join(result_dir, run_name)
     os.makedirs(result_dir, exist_ok=False)
 
+    log_path = None
+    if args.dataset == 'ASAP2':
+        reliability.write_config(result_dir, reliability.run_config(args))
+        log_path = os.path.join(result_dir, 'scoring.jsonl')
+    score_rubric = partial(evaluate_on_rubric, log_path=log_path)
+
     os.makedirs(os.path.join(result_dir, 'rubric_evolutions'), exist_ok=True)
     os.makedirs(os.path.join(result_dir, 'best_rubric'), exist_ok=True)
 
@@ -409,8 +441,10 @@ async def main(args):
     best_train_accuracy = 0.0
     best_train_qwk = -1.0
     best_rubric = current_rubric
-    _, train_accuracy, train_qwk = await evaluate_on_rubric(model_name, params, train_data, current_rubric, evaluation_prompt, args.dataset)
+    _, train_accuracy, train_qwk = await score_rubric(model_name, params, train_data, current_rubric, evaluation_prompt, args.dataset)
 
+    if train_qwk is None:
+        raise ValueError("Initial rubric QWK is undefined; see scoring.jsonl")
     # save the current rubric
     with open(os.path.join(result_dir, 'initial_rubric.txt'), 'w', encoding="utf-8") as f:
         f.write(current_rubric)
@@ -432,7 +466,7 @@ async def main(args):
     top_k_candidates.append((current_rubric, train_qwk, train_accuracy))  # (rubric, qwk, accuracy)
     for step in range(max_evolution_steps):
         async def evolve_rubrics_for_candidate(step_idx, mc_idx, k_idx, candidate_rubric):
-            train_responses, _, _ = await evaluate_on_rubric(
+            train_responses, _, _ = await score_rubric(
                 model_name, params, train_data, candidate_rubric, evaluation_prompt, args.dataset
             )
             failed_examples = []
@@ -453,24 +487,7 @@ async def main(args):
             async def evolve_for_batch(batch_size):
                 derived_seed = seed * 1000000 + step_idx * 10000 + mc_idx * 1000 + k_idx * 100 + batch_size
                 rng = random.Random(derived_seed)
-                batch_idx = rng.sample(range(len(failed_examples)), min(batch_size, len(failed_examples)))
-                # 各スコアで失敗した例をランダムにbatch_size個選ぶ
-                quality_buckets = {}
-                for i in batch_idx:
-                    data = failed_examples[i]
-                    quality = data["answer"]
-                    if quality not in quality_buckets:
-                        quality_buckets[quality] = []
-                    quality_buckets[quality].append(i)
-                # print("Quality buckets:", quality_buckets)
-                # now sample equally from each bucket
-                num_qualities = len(quality_buckets)
-                per_bucket = max(1, batch_size // num_qualities)
-                balanced_batch_idx = []
-                for quality, indices in quality_buckets.items():
-                    sampled_indices = rng.sample(indices, min(per_bucket, len(indices)))
-                    balanced_batch_idx.extend(sampled_indices)
-                batch_idx = balanced_batch_idx
+                batch_idx = reliability.sample_errors(failed_examples, batch_size, rng, args.sampling)
                 if len(batch_idx) == 0:
                     print("No failed examples in batch, skipping evolution.")
                     return None
@@ -479,6 +496,13 @@ async def main(args):
                 examples = make_examples_for_rubric_evolution(
                     failed_responses_batch, failed_examples_batch, args.dataset, args.with_rationale
                 )
+                if log_path is not None:
+                    reliability.append_records(os.path.join(result_dir, 'sampling.jsonl'), [{
+                        "step": step_idx + 1, "trial": mc_idx, "parent_rank": k_idx + 1,
+                        "parent_rubric_version": reliability.rubric_version(candidate_rubric),
+                        "mode": args.sampling, "seed": derived_seed, "batch_size": batch_size,
+                        "essay_ids": [essay["essay_id"] for essay in failed_examples_batch],
+                    }])
                 examples_str = '\n\n'.join(examples)
                 if args.with_rationale:
                     prompt_for_evolution = PROMPT_FOR_EVOLUTION_WITH_RATIONALE.format(
@@ -494,7 +518,7 @@ async def main(args):
                 evolution_response = await get_llm_response_async(
                     [{"role": "user", "content": prompt_for_evolution}],
                     model_name,
-                    params
+                    revision_params
                 )
                 new_rubric = parse_new_rubric(evolution_response)
                 if new_rubric is None:
@@ -553,7 +577,7 @@ async def main(args):
         if args.model_name.startswith('openai/') or args.model_name.startswith('google/'):
             # deal with every 5 candidates in parallel to avoid rate limits
             eval_tasks = [
-                evaluate_on_rubric(model_name, params, train_data, candidate, evaluation_prompt, args.dataset)
+                score_rubric(model_name, params, train_data, candidate, evaluation_prompt, args.dataset)
                 for candidate in rubric_candidates
             ]
             print(len(eval_tasks), "candidates to evaluate.")
@@ -569,7 +593,7 @@ async def main(args):
         else:
             # execute in sequence to avoid rate limits
             for candidate in rubric_candidates:
-                _, candidate_train_accuracy, candidate_train_qwk = await evaluate_on_rubric(
+                _, candidate_train_accuracy, candidate_train_qwk = await score_rubric(
                     model_name,
                     params,
                     train_data,
@@ -580,7 +604,9 @@ async def main(args):
                 new_top_k_candidates.append((candidate, candidate_train_qwk, candidate_train_accuracy))
         # select top k candidates for next iteration, descending by QWK
         top_k_candidates = []
-        top_k_candidates.extend(new_top_k_candidates)
+        top_k_candidates.extend(candidate for candidate in new_top_k_candidates if candidate[1] is not None)
+        if not top_k_candidates:
+            raise ValueError("No candidate has a defined QWK; see scoring.jsonl")
         # print('before sorting candidates:', len(top_k_candidates))
         # print(top_k_candidates)
         top_k_candidates = sorted(top_k_candidates, key=lambda x: x[1], reverse=True)[:args.top_k]
@@ -631,10 +657,11 @@ if __name__ == "__main__":
     parser.add_argument('--top_k', type=int, default=3)
 
     parser.add_argument('--seed_prompt', type=str, choices=['simplest', 'simple', 'expert', 'self'], default='expert')
-    parser.add_argument('--model_name', type=str, default='openai/gpt-5-mini')
+    parser.add_argument('--model_name', type=str, default=reliability.MODEL)
     parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1','ASAP2'])
-    parser.add_argument('--api_params', type=str, default='{"temperature":1.0,"max_tokens":8192}')
+    parser.add_argument('--api_params', type=str, default=None)
     parser.add_argument('--train_size', type=int, default=100)
+    parser.add_argument('--sampling', choices=['original', 'corrected'], default='original')
     parser.add_argument('--batch_sizes', type=positive_int, nargs='+', default=[4, 8, 12])
     parser.add_argument('--monte_carlo_runs', type=positive_int, default=1)
     args = parser.parse_args()

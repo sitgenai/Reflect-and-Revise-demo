@@ -1,3 +1,4 @@
+import reliability
 from inference import prepare_dataset, evaluate_on_rubric, ASYNC_BATCH_SIZE, get_llm_responses_batch_async, calculate_accuracy, calculate_qwk_for_batch, quality_to_desired_rating
 import json
 import asyncio
@@ -88,6 +89,10 @@ def return_inference_rubric_path(args, model_name):
 
 async def main(args):
     evaluation_prompt, current_rubric, train_data, val_data, test_data = prepare_dataset(args.dataset, args.seed_prompt)
+    if args.dataset == 'ASAP2':
+        if args.test_size is not None or args.method != 'zero_shot' or args.api_params is not None:
+            raise ValueError("Venus evaluation uses the entire pinned test set and fixed zero-shot scoring parameters")
+        config = reliability.run_config(args)
     if args.test_size is not None:
         test_data = test_data[:args.test_size]
     if args.optimize_method == 'no_optimize':
@@ -95,6 +100,12 @@ async def main(args):
     else:
         rubric_path = return_inference_rubric_path(args, args.model_name)
         if rubric_path is not None:
+            if args.dataset == 'ASAP2':
+                from pathlib import Path
+                training = json.loads(Path(rubric_path).with_name("run_config.json").read_text(encoding="utf-8"))
+                for key in ("split_sha256", "runtime", "scoring_params"):
+                    if training[key] != config[key]:
+                        raise ValueError(f"Training and evaluation differ in {key}")
             with open(rubric_path, 'r', encoding="utf-8") as f:
                 current_rubric = f.read()
         else:
@@ -112,7 +123,10 @@ async def main(args):
         
 
     model_name = args.model_name
-    params = json.loads(args.api_params)
+    params = (
+        reliability.SCORING_PARAMS.copy() if args.dataset == 'ASAP2'
+        else json.loads(args.api_params or '{"temperature":0.8,"max_tokens":8192}')
+    )
     if args.trial == '0':
         result_dir = './evaluation_results'
     else:
@@ -132,6 +146,10 @@ async def main(args):
         run_name = f'{args.method}_{args.optimize_method.split("_")[0]}_{args.seed_prompt}'
     result_dir = os.path.join(result_dir, run_name)
     os.makedirs(result_dir, exist_ok=False)
+    log_path = None
+    if args.dataset == 'ASAP2':
+        reliability.write_config(result_dir, config)
+        log_path = os.path.join(result_dir, 'scoring.jsonl')
     # save rubric
     with open(os.path.join(result_dir, 'rubric.txt'), 'w', encoding="utf-8") as f:
         f.write(current_rubric)
@@ -145,7 +163,7 @@ async def main(args):
     else:
         model_responses, test_accuracy, test_qwk = await evaluate_on_rubric(
             model_name, params, test_data, current_rubric,
-            evaluation_prompt, args.dataset)
+            evaluation_prompt, args.dataset, log_path=log_path)
     
     results = []
     for model_response, data in zip(model_responses, test_data):
@@ -182,15 +200,15 @@ if __name__ == "__main__":
     parser.add_argument('--trial', type=str, default='0')
 
     parser.add_argument('--seed_prompt', type=str, choices=['simplest', 'simple', 'expert', 'self'], default='expert')
-    parser.add_argument('--model_name', type=str, default='openai/gpt-4.1')
+    parser.add_argument('--model_name', type=str, default=reliability.MODEL)
     parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1', 'asap_2', 'asap_3', 'asap_4', 'asap_5', 'asap_6', 'asap_7', 'asap_8', 'ASAP2'])
-    parser.add_argument('--api_params', type=str, default='{"temperature":0.8,"max_tokens":8192}')
+    parser.add_argument('--api_params', type=str, default=None)
     parser.add_argument('--test_size', type=positive_int)
     parser.add_argument('--few_shot_num', type=int, default=4)
     parser.add_argument('--with_rationale', type=str, default='True', choices=['True', 'False'])
     parser.add_argument('--iteration', type=int, default=10)
     parser.add_argument('--top_k', type=int, default=3)
-    parser.add_argument('--train_size', type=int, default=20)
+    parser.add_argument('--train_size', type=int, default=100)
     parser.add_argument('--batch_sizes', type=positive_int, nargs='+', default=[4, 8, 12])
     parser.add_argument('--monte_carlo_runs', type=positive_int, default=1)
     args = parser.parse_args()
