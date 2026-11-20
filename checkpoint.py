@@ -51,7 +51,7 @@ def exclusive_writer(directory):
 def enrich_config(config, batch_size, concurrency):
     root = Path(__file__).resolve().parent
     files = ("checkpoint.py", "inference.py", "reliability.py", "utils.py",
-             "llm_router.py", "agent_prompts.py", "rubric_prompts.py")
+             "llm_router.py", "agent_prompts.py", "rubric_prompts.py", "experiment_paths.py")
     config["arguments"] = {key: value for key, value in config["arguments"].items() if key != "resume"}
     config["code_sha256"] = {
         name: hashlib.sha256((root / name).read_text(encoding="utf-8").encode("utf-8")).hexdigest()

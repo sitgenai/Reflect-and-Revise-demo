@@ -25,3 +25,6 @@
 
 - [Automated Refinement of Essay Scoring Rubrics for Language Models via Reflect-and-Revise](https://aclanthology.org/2026.conll-main.47/)
 - [作者实现](https://github.com/kenoharada/Reflect-and-Revise)
+
+
+本次路径架构迁移及新命令见[统一实验目录说明](docs/统一实验目录说明.md)。历史运行配置保留原始身份，布局版本 2 用于后续新实验。

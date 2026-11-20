@@ -1,3 +1,4 @@
+import experiment_paths
 import hashlib
 import json
 import math
@@ -112,8 +113,6 @@ async def score_batch(send, messages, essays, rubric, parse_rationale, log_path)
 
 
 def ollama_metadata(model):
-    if model != MODEL:
-        raise ValueError(f"Venus experiments require {MODEL}")
     with urlopen("http://localhost:11434/api/version", timeout=5) as response:
         version = json.load(response)["version"]
     with urlopen("http://localhost:11434/api/tags", timeout=5) as response:
@@ -127,6 +126,7 @@ def ollama_metadata(model):
 def run_config(args):
     return {
         "arguments": vars(args),
+        "experiment": experiment_paths.run_identity(args),
         "runtime": ollama_metadata(args.model_name),
         "scoring_params": SCORING_PARAMS,
         "revision_params": REVISION_PARAMS,

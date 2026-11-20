@@ -1,6 +1,7 @@
 from functools import partial
 import reliability
 import checkpoint
+import experiment_paths
 from contextlib import nullcontext
 from llm_router import get_llm_response_async, get_llm_responses_batch_async
 import asyncio
@@ -375,6 +376,7 @@ def prepare_dataset(dataset_name, seed_prompt='expert'):
 import random
 import copy
 async def main(args):
+    experiment_paths.require_local_provider(args)
     args.with_rationale = args.with_rationale == 'True'
     evaluation_prompt, current_rubric, train_data, _, _ = prepare_dataset(args.dataset, args.seed_prompt)
     if args.seed_prompt == 'self':
@@ -408,24 +410,11 @@ async def main(args):
             raise ValueError("Batch sizes must be unique")
         params = reliability.SCORING_PARAMS.copy()
         revision_params = reliability.REVISION_PARAMS.copy()
-    trial = args.trial
-    if trial == '0':
-        result_dir = './optimization_results'
-    else:
-        os.makedirs('./optimization_trials', exist_ok=True)
-        result_dir = f'./optimization_trials/trial_{trial}'
     batch_sizes_tag = "-".join(map(str, args.batch_sizes))
     run_name = f'{args.optimize_method.split("_")[0]}_{args.seed_prompt}_{args.with_rationale}_train{args.train_size}_iteration{args.iteration}_top{args.top_k}_bs{batch_sizes_tag}_mc{args.monte_carlo_runs}'
     params["user"] = f"{args.dataset}_{model_name.replace('/', '_').replace(':', '_')}_{run_name}"
 
-    os.makedirs(result_dir, exist_ok=True)
-    result_dir = os.path.join(result_dir, args.dataset)
-    os.makedirs(result_dir, exist_ok=True)
-    result_model_name = model_name.replace('/', '_').replace(':', '_')
-    result_dir = os.path.join(result_dir, result_model_name)
-    os.makedirs(result_dir, exist_ok=True)
-
-    result_dir = os.path.join(result_dir, run_name)
+    result_dir = str(experiment_paths.output_path(args, "optimization"))
     resume = getattr(args, "resume", False)
     venus = args.dataset == 'ASAP2'
     if resume and not venus:
@@ -699,6 +688,7 @@ if __name__ == "__main__":
     parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1','ASAP2'])
     parser.add_argument('--api_params', type=str, default=None)
     parser.add_argument('--train_size', type=int, default=100)
+    experiment_paths.add_arguments(parser)
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--sampling', choices=['original', 'corrected'], default='original')
     parser.add_argument('--batch_sizes', type=positive_int, nargs='+', default=[4, 8, 12])

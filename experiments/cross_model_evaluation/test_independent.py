@@ -41,10 +41,13 @@ class ReplayTest(unittest.IsolatedAsyncioTestCase):
             stalled = Path(temp) / "resumed"
             complete = Path(temp) / "continuous"
             for p in (stalled, complete):
-                pre = Path(str(p) + "-preflight")
-                pre.mkdir()
+                pre = Path(temp) / "preflight" / p.name
+                pre.mkdir(parents=True)
                 save_json(pre / "passed.json", {"runtime": runtime})
-            with patch.object(independent, "historical_inputs", fixture), \
+            with patch.object(independent, "ROOT", Path(temp)), \
+                 patch("experiment_paths.model_id", return_value="mock"), \
+                 patch("experiment_paths.run_path", side_effect=lambda model, kind, run: Path(temp) / kind / run), \
+                 patch.object(independent, "historical_inputs", fixture), \
                  patch.object(independent, "runtime", return_value=runtime), \
                  patch.object(independent, "residency"), \
                  patch.object(llm_router, "get_llm_response_async", model):

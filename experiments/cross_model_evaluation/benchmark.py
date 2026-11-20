@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 import aiohttp
 import inference
+import experiment_paths
 import llm_router
 import reliability
 from utils import MANIFEST, prepare_asap2_dataset
@@ -46,17 +47,11 @@ def write_json(path, value):
 
 
 def inputs():
-    rubric_paths = []
-    for config_path in (ROOT / "optimization_trials").glob("trial_*/ASAP2/qwen2.5_7b/*/run_config.json"):
-        run = config_path.parent
-        paths = [run / "round_000/initial_rubric.txt", run / "best_rubric.txt"]
-        if all(path.is_file() for path in paths):
-            values = tuple(reliability.rubric_version(path.read_text(encoding="utf-8")) for path in paths)
-            if values == HASHES:
-                rubric_paths.append(paths)
-    if len(rubric_paths) != 1:
-        raise ValueError(f"Expected one historical run with both exact Rubric hashes, found {len(rubric_paths)}")
-    initial, final = rubric_paths[0]
+    run = experiment_paths.run_path("qwen2p5-7b", "optimization", experiment_paths.QWEN_HISTORY)
+    initial, final = run / "round_000/initial_rubric.txt", run / "best_rubric.txt"
+    values = tuple(reliability.rubric_version(path.read_text(encoding="utf-8")) for path in (initial, final))
+    if values != HASHES:
+        raise ValueError("Historical Rubric mismatch")
     config = read_json(final.with_name("run_config.json"))
     checkpoint = read_json(final.with_name("checkpoint.json"))
     if (checkpoint["config"] != config or checkpoint["next_round"] != 6
@@ -65,7 +60,9 @@ def inputs():
             or config["scoring_params"] != reliability.SCORING_PARAMS):
         raise ValueError("Historical checkpoint, split, or scoring configuration mismatch")
     for name, expected in config["code_sha256"].items():
-        if digest((ROOT / name).read_text(encoding="utf-8").encode()) != expected:
+        # Verify historical implementation against its immutable Git object.
+        original = subprocess.check_output(["git", "show", config["git_head"] + ":" + name], cwd=ROOT)
+        if digest(original.decode("utf-8").replace("\r\n", "\n").encode()) != expected:
             raise ValueError(f"Historical code mismatch: {name}")
     train, _, _ = prepare_asap2_dataset()
     with initial.with_name("scoring.jsonl").open(encoding="utf-8") as stream:
@@ -342,6 +339,8 @@ async def main(output, port):
                     raise RuntimeError(f"Models missing: {set(MODELS) - models.keys()}")
                 details = {model: await api(session, base, "/api/show", {"model": model}) for model in MODELS}
                 write_json(output / "metadata.json", dict(
+                    experiment={"layout_version": 2, "provider": "ollama", "model_id": output.parent.parent.name,
+                                "run_id": output.name, "request_models": list(MODELS)},
                     benchmark_code_sha256=digest(Path(__file__).read_bytes()),
                     ollama=version, server_pid=process.pid, settings=SERVER_SETTINGS, host=base,
                     models=models, show=details, parameters=historical["scoring_params"],
@@ -384,14 +383,18 @@ async def main(output, port):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path)
+    parser.add_argument("--model_id", default="_multi")
+    parser.add_argument("--provider", choices=experiment_paths.PROVIDERS, default="ollama")
+    parser.add_argument("--run_id")
     parser.add_argument("--port", type=int, default=11436)
     parser.add_argument("--check-inputs", action="store_true")
     args = parser.parse_args()
     if args.check_inputs:
         initial, _, _, data, warmup = inputs()
         print(f"Verified {initial} with {len(data)} timed essays and {len(warmup)} warm-up essay")
-    elif args.output:
-        asyncio.run(main(args.output.resolve(), args.port))
+    elif args.run_id:
+        experiment_paths.require_local_provider(args)
+        experiment_paths.validate_run_id(args.run_id, args.provider)
+        asyncio.run(main(experiment_paths.run_path(args.model_id, "benchmark", args.run_id), args.port))
     else:
-        parser.error("--output is required for benchmark execution")
+        parser.error("--run_id is required for benchmark execution")

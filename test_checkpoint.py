@@ -53,7 +53,8 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
                      patch.object(inference, "get_llm_responses_batch_async", side_effect=score), \
                      patch.object(inference, "get_llm_response_async", side_effect=revise):
                     async def run(trial, resume=False):
-                        await inference.main(argparse.Namespace(**base, trial=trial, resume=resume))
+                        with patch("experiment_paths.ROOT", Path(temporary)):
+                            await inference.main(argparse.Namespace(**base, trial=trial, run_id=f"venus-ollama-20261120-{1 if trial == 'continuous' else 2:02d}", provider="ollama", model_id="qwen2p5-7b", resume=resume))
 
                     await run("continuous")
                     real_save = checkpoint.save
@@ -66,8 +67,8 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
                     with patch.object(checkpoint, "save", side_effect=interrupt):
                         with self.assertRaises(InterruptedError):
                             await run("resumed")
-                    full = next(Path("optimization_trials/trial_continuous").rglob("checkpoint.json")).parent
-                    resumed = next(Path("optimization_trials/trial_resumed").rglob("checkpoint.json")).parent
+                    full = next(Path("experiments/qwen2p5-7b/optimization/venus-ollama-20261120-01").rglob("checkpoint.json")).parent
+                    resumed = next(Path("experiments/qwen2p5-7b/optimization/venus-ollama-20261120-02").rglob("checkpoint.json")).parent
                     self.assertEqual(json.loads((resumed / "checkpoint.json").read_text())["next_round"], 2)
                     complete = (resumed / "round_001" / "scoring.jsonl").read_bytes()
                     with patch.object(inference, "get_llm_responses_batch_async", side_effect=score) as calls:

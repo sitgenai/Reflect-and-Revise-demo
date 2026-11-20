@@ -1,41 +1,26 @@
-# 跨模型 Reflect-and-Revise 独立复现
+# 跨模型本地实验入口
 
-Llama 3.1 8B 和 Gemma 3 12B 各自使用原 100 篇 Venus 优化作文、初始 Rubric 和原五轮配置。独立优化的入口是 `independent.py`，调用原 `inference.optimize()`。已安装模型的 digest、量化和有效上下文会写入配置。每次只启动一个模型。Gemma 需要单独确认。
+此目录保存脚本和测试。新结果通过 experiment_paths.py 写入 experiments/<model-id>/<type>/<run-id>/。
 
-[既有 GPU Benchmark](runs/benchmark-20261117-02/Benchmark结果报告.md) 显示本机双模型共驻失败。可使用 `benchmark.py --check-inputs` 离线校验原始数据、Rubric 和代码指纹。
+- independent.py 提供 Llama3.1 8B、Gemma3 12B 的预检、串行运行、SQLite 回放和报告。其他 Ollama 模型可经根目录 inference.py 指定模型与路径 ID。
+- benchmark.py 从固定历史 Qwen 结果读取数据和 Rubric，并用历史 Git 对象验证代码指纹。--check-inputs 为离线检查。
+- 历史 Benchmark 位于 ../_multi/benchmark/benchmark-20261117-02/，历史 Llama 预检和优化位于 ../llama3p1-8b/。
+- 新优化与预检使用相同新 run-id，分别写入 optimization 和 preflight。
+- 两份旧计划任务已核实无触发器且运行完成，已禁用并保留注册记录。注册新实验时使用新 ID。
 
-## 运行与监控
+从项目根目录运行下列示例。它们会请求本地模型，需另行决定执行时机。
 
-从项目根目录的 PowerShell 执行。创建新运行时使用唯一 ID，先通过同名预检，再注册 Windows Task Scheduler 任务。任务依赖当前 Windows 账号保持登录与 Ollama 服务可用。关闭 Codex 或日志查看窗口不会停止计划任务。
-
-```powershell
+~~~powershell
 $exp = Join-Path (Get-Location) 'experiments/cross_model_evaluation'
-$id = 'llama-venus-five-20261117'
-$run = Join-Path $exp "runs/$id"
+$id = 'asap2-venus-ollama-20261120-01'
+.\.venv\Scripts\python.exe -B (Join-Path $exp 'independent.py') preflight --model llama3.1:8b --id $id
+& (Join-Path $exp 'start_independent.ps1') -Model llama3.1:8b -RunId $id
+# 同一新实验恢复
+& (Join-Path $exp 'start_independent.ps1') -Model llama3.1:8b -RunId $id -Resume
+~~~
 
-# 读取状态、轮次、调用计数及最近更新时间
-Get-Content (Join-Path $run 'progress.json') -Raw | ConvertFrom-Json
-Get-Content (Join-Path $run 'run.log') -Tail 30 -Wait
-Get-ScheduledTask -TaskName "ReflectRevise-$id"
-Get-ScheduledTaskInfo -TaskName "ReflectRevise-$id"
-ollama ps
-nvidia-smi
-```
+监控对应优化目录中的 progress.json 与 run.log。写入 STOP 后等待请求结束，确认状态为 stopped 且任务已退出，再移除标记以恢复。SQLite 位于同一优化目录。
 
-在另一窗口检查 `progress.json` 的 `last_new_call_utc` 与 `updated_utc`，并和任务状态及 GPU 利用率对照。长 Prompt、一次修订、加载、断点回放及传输重试都可能产生短暂停顿。调用数是逻辑请求与记录的失败，HTTP 客户端内部重试可能增加底层请求数。 `estimated_total_calls=22356` 是与 Qwen 候选数相同的估计。
+离线测试从本脚本目录执行 python -B -m unittest -v test_independent。计划任务仍要求当前用户保持登录。
 
-## 安全停止与恢复
-
-```powershell
-# 写入停止标记，等待当前在途请求结束
-New-Item -ItemType File -Path (Join-Path $run 'STOP')
-Get-Content (Join-Path $run 'progress.json') -Raw
-
-# 等状态为 stopped 且计划任务退出后，移除单个标记并续跑
-Remove-Item -LiteralPath (Join-Path $run 'STOP')
-& (Join-Path $exp 'start_independent.ps1') -RunId $id -Model llama3.1:8b -Resume
-```
-
-续跑核对模型、Ollama 配置、代码和源数据。在已提交轮次之后重新进入中断轮，保留旧轮目录于 `incomplete/`。SQLite 请求日志按轮次、调用次序与完整请求指纹回放已落盘的响应。不同指纹会立即中止。若中断发生在服务已返回且客户端尚未持久化结果之间，那个请求可能重新发送。 `requests.sqlite3` 同时保留原始修订响应和终止性请求错误。
-
-每轮的 `metrics.json` 对应实际获选评分块，`checkpoint.json` 保存全局最佳及下一轮。运行完成后自动生成 `实验报告.md` 与 `逐轮趋势.svg`。 `runs/` 保存在本机并由 Git 忽略。
+布局、根入口命令及版本边界见[统一实验目录说明](../../docs/统一实验目录说明.md)。

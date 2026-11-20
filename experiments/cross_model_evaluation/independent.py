@@ -20,12 +20,12 @@ from urllib.request import Request, urlopen
 from benchmark import ROOT, HASHES, inputs, read_json
 import checkpoint
 import inference
+import experiment_paths
 import llm_router
 import reliability
 from utils import prepare_asap2_dataset
 
 MODELS = ("llama3.1:8b", "gemma3:12b")
-RUNS = Path(__file__).resolve().parent / "runs"
 HOST = "http://localhost:11434"
 BUDGET = 22356
 
@@ -51,7 +51,7 @@ def api(route, payload=None):
 
 def runtime(model, preload=False):
     entry = next(row for row in api("/api/tags")["models"] if row["name"] == model)
-    benchmark = read_json(RUNS / "benchmark-20261117-02" / "metadata.json")
+    benchmark = read_json(experiment_paths.run_path("_multi", "benchmark", experiment_paths.BENCHMARK_HISTORY) / "metadata.json")
     reference = benchmark["models"][model]
     if (entry["digest"] != reference["digest"]
             or entry["details"]["quantization_level"] != reference["details"]["quantization_level"]):
@@ -85,8 +85,12 @@ def historical_inputs(model, path):
     args = argparse.Namespace(**config["arguments"])
     args.model_name = model
     args.trial = path.name
+    args.run_id = path.name
+    args.provider = "ollama"
+    args.model_id = experiment_paths.model_id(model)
+    args.preflight_run_id = path.name
     params = reliability.SCORING_PARAMS.copy()
-    params["user"] = f"ASAP2_{model.replace(':', '_')}_{initial.parent.parent.name}"
+    params["user"] = f"ASAP2_{model.replace(':', '_')}_qwen2.5_7b"
     return config, args, params, train, rubric
 
 
@@ -169,10 +173,15 @@ def find_metric(run, number, train, rubric, qwk, accuracy, parent_count):
 
 
 async def preflight(model, output):
-    _, _, params, train, rubric = historical_inputs(model, output)
-    output.mkdir()
+    _, args, params, train, rubric = historical_inputs(model, output)
+    output.mkdir(parents=True)
     info = await asyncio.to_thread(runtime, model, True)
     save_json(output / "runtime.json", info)
+    save_json(output / "run_config.json", {
+        "experiment": dict(experiment_paths.run_identity(args), type="preflight"),
+        "runtime": info, "scoring_params": reliability.SCORING_PARAMS,
+        "revision_params": reliability.REVISION_PARAMS,
+    })
     try:
         sample = train[:16]
         with patch.object(inference, "ASYNC_BATCH_SIZE", 4), patch.object(inference, "ASYNC_CONCURRENCY", 1):
@@ -296,7 +305,7 @@ class Run:
     async def execute(self):
         historical, args, params, self.train, rubric = historical_inputs(self.model, self.path)
         self.monte_carlo_runs = args.monte_carlo_runs
-        self.path.mkdir(exist_ok=True)
+        self.path.mkdir(parents=True, exist_ok=True)
         with checkpoint.exclusive_writer(self.path):
             self.journal = Journal(self.path / "requests.sqlite3")
             try:
@@ -313,7 +322,7 @@ class Run:
                                     for r in range(state["next_round"])]
                 self.progress(force=True)
                 self.runtime = await asyncio.to_thread(runtime, self.model, True)
-                prior_test = read_json(self.path.parent / (self.path.name + "-preflight") / "passed.json")
+                prior_test = read_json(experiment_paths.run_path(experiment_paths.model_id(self.model), "preflight", self.path.name) / "passed.json")
                 if prior_test["runtime"] != self.runtime:
                     raise ValueError("Formal runtime differs from successful preflight")
                 self.real_begin, self.real_save = checkpoint.begin_phase, checkpoint.save
@@ -338,6 +347,10 @@ class Run:
                     config["launcher_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
                     config["input_verifier_sha256"] = hashlib.sha256(Path(__file__).with_name("benchmark.py").read_bytes()).hexdigest()
                     config["initial_rubric_sha256"] = HASHES[0]
+                    config["source_optimization"] = str(experiment_paths.run_path(
+                        "qwen2p5-7b", "optimization", experiment_paths.QWEN_HISTORY).relative_to(ROOT))
+                    config["preflight_run_id"] = self.path.name
+                    config["benchmark_run_id"] = experiment_paths.BENCHMARK_HISTORY
                     return config
 
                 with ExitStack() as stack:
@@ -424,8 +437,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.id.replace("-", "").replace("_", "").isalnum():
         parser.error("Run ID must be alphanumeric with hyphens or underscores")
-    path = RUNS / args.id
+    experiment_paths.validate_run_id(args.id, "ollama")
+    identifier = experiment_paths.model_id(args.model)
     if args.mode == "preflight":
-        asyncio.run(preflight(args.model, path.with_name(path.name+"-preflight")))
+        path = experiment_paths.run_path(identifier, "preflight", args.id)
+        asyncio.run(preflight(args.model, path))
     else:
+        path = experiment_paths.run_path(identifier, "optimization", args.id)
         asyncio.run(Run(path, args.model, args.resume).execute())

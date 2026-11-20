@@ -8,7 +8,15 @@ param(
 $ErrorActionPreference='Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $python = Join-Path $project '.venv/Scripts/python.exe'
-$run = Join-Path $PSScriptRoot ('runs/' + $RunId)
+# Validate before any worker, task registration, or output creation.
+Push-Location -LiteralPath $project
+try {
+$resolved = & $python -B -c "import sys; import experiment_paths as p; p.validate_run_id(sys.argv[2], 'ollama'); print(p.run_path(p.model_id(sys.argv[1]), sys.argv[3], sys.argv[2]))" $Model $RunId 'optimization'
+if($LASTEXITCODE -ne 0){throw 'Invalid model or run ID'}
+$run = [string]$resolved
+$preflight = & $python -B -c "import sys; import experiment_paths as p; print(p.run_path(p.model_id(sys.argv[1]), 'preflight', sys.argv[2]))" $Model $RunId
+if($LASTEXITCODE -ne 0){throw 'Cannot resolve preflight'}
+} finally { Pop-Location }
 $task = 'ReflectRevise-' + $RunId
 if($Worker){
     Set-Location -LiteralPath $project
@@ -27,7 +35,7 @@ if($Resume){
     if(Test-Path -LiteralPath (Join-Path $run 'STOP')){throw 'Remove STOP before resuming'}
 }else{
     if(Test-Path -LiteralPath $run){throw 'Run directory already exists'}
-    if(!$Probe -and !(Test-Path -LiteralPath (Join-Path ($run+'-preflight') 'passed.json'))){throw 'Missing successful preflight'}
+    if(!$Probe -and !(Test-Path -LiteralPath (Join-Path ([string]$preflight) 'passed.json'))){throw 'Missing successful preflight'}
     [IO.Directory]::CreateDirectory($run) | Out-Null
 }
 $existing = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue

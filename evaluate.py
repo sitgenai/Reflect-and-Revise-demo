@@ -1,3 +1,4 @@
+import experiment_paths
 import reliability
 from inference import prepare_dataset, evaluate_on_rubric, ASYNC_BATCH_SIZE, get_llm_responses_batch_async, calculate_accuracy, calculate_qwk_for_batch, quality_to_desired_rating
 import json
@@ -71,23 +72,14 @@ async def evaluate_on_rubric_few_shot(model_name, params, batch, rubric, evaluat
 
 
 def return_inference_rubric_path(args, model_name):
-    if args.trial == '0':
-        result_dir = './optimization_results'
-    else:
-        result_dir = f'./optimization_trials/trial_{args.trial}'
-    run_name_candidates = [
-        build_inference_run_name(args, include_sampling=True),
-        build_inference_run_name(args, include_sampling=False),  # backward compatibility
-    ]
-    for run_name in run_name_candidates:
-        candidate_dir = os.path.join(result_dir, args.dataset, model_name.replace('/', '_').replace(':', '_'), run_name)
-        best_rubric_path = os.path.join(candidate_dir, 'best_rubric.txt')
-        if os.path.exists(best_rubric_path):
-            return best_rubric_path
-    raise FileNotFoundError(f"best_rubric.txt not found under run names: {run_name_candidates}")
+    path = experiment_paths.source_optimization(args) / "best_rubric.txt"
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return str(path)
 
 
 async def main(args):
+    experiment_paths.require_local_provider(args)
     evaluation_prompt, current_rubric, train_data, val_data, test_data = prepare_dataset(args.dataset, args.seed_prompt)
     if args.dataset == 'ASAP2':
         if args.test_size is not None or args.method != 'zero_shot' or args.api_params is not None:
@@ -134,25 +126,15 @@ async def main(args):
         reliability.SCORING_PARAMS.copy() if args.dataset == 'ASAP2'
         else json.loads(args.api_params or '{"temperature":0.8,"max_tokens":8192}')
     )
-    if args.trial == '0':
-        result_dir = './evaluation_results'
-    else:
-        os.makedirs('./evaluation_trials', exist_ok=True)
-        result_dir = f'./evaluation_trials/trial_{args.trial}'
-
-    os.makedirs(result_dir, exist_ok=True)
-    result_dir = os.path.join(result_dir, args.dataset)
-    os.makedirs(result_dir, exist_ok=True)
-    result_model_name = model_name.replace('/', '_').replace(':', '_')
-    result_dir = os.path.join(result_dir, result_model_name)
-    os.makedirs(result_dir, exist_ok=True)
-
     if args.optimize_method != 'no_optimize':
         run_name = f'{args.method}_{build_inference_run_name(args, include_sampling=True)}'
     else:
         run_name = f'{args.method}_{args.optimize_method.split("_")[0]}_{args.seed_prompt}'
-    result_dir = os.path.join(result_dir, run_name)
+    result_dir = str(experiment_paths.output_path(args, "evaluation"))
     os.makedirs(result_dir, exist_ok=False)
+    if args.dataset == 'ASAP2' and args.optimize_method != 'no_optimize':
+        config["source_optimization"] = str(experiment_paths.source_optimization(args).relative_to(experiment_paths.ROOT))
+        config["source_rubric_sha256"] = reliability.rubric_version(current_rubric)
     log_path = None
     if args.dataset == 'ASAP2':
         reliability.write_config(result_dir, config)
@@ -202,6 +184,7 @@ if __name__ == "__main__":
             raise argparse.ArgumentTypeError(f"Expected a positive integer, got: {value}")
         return ivalue
 
+    experiment_paths.add_arguments(parser, evaluation=True)
     parser.add_argument('--method', type=str, default='zero_shot', choices=['zero_shot','few_shot'])
     parser.add_argument('--optimize_method', type=str, default='base', choices=['base', 'optimize_with_few_shot', 'no_optimize'])
     parser.add_argument('--trial', type=str, default='0')
