@@ -1,3 +1,4 @@
+import llm_provider
 from dataclasses import dataclass
 from typing import Any, TypedDict
 import random
@@ -25,6 +26,8 @@ def _normalize_openrouter_user(config: dict[str, Any] | None) -> dict[str, Any]:
     return normalized
 
 def get_llm_response(messages, model_name, config, verbose: bool = False, timeout: int = 60, max_retries: int = 3, retry_delay: float = 1.0):
+    if llm_provider.current_provider() == "sub2api":
+        return llm_provider.get_response(messages, model_name, _normalize_openrouter_user(config), timeout, retry_delay)
     url = "http://localhost:11434/v1/chat/completions"
     headers = {
         "Authorization": "Bearer ollama",
@@ -79,6 +82,8 @@ def get_llm_response(messages, model_name, config, verbose: bool = False, timeou
 
 
 async def get_llm_response_async(messages, model_name, config, session: "aiohttp.ClientSession | None" = None, timeout: int = 90, max_retries: int = 5, retry_delay: float = 1.0, concurrency: int | None = None):
+    if llm_provider.current_provider() == "sub2api":
+        return await llm_provider.get_response_async(messages, model_name, _normalize_openrouter_user(config), session, timeout, retry_delay)
     url = "http://localhost:11434/v1/chat/completions"
     headers = {
         "Authorization": "Bearer ollama " ,
@@ -165,6 +170,10 @@ async def get_llm_responses_batch_async(messages_list, model_name, config, sessi
         for messages in messages_list:
             tasks.append(asyncio.create_task(run_one(messages)))
         results = await asyncio.gather(*tasks, return_exceptions=True)
+        if llm_provider.current_provider() == "sub2api":
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
         return results
     finally:
         if owns_session:

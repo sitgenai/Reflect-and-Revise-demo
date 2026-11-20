@@ -70,9 +70,14 @@ def add_arguments(parser, evaluation=False):
         parser.add_argument("--optimization_run_id")
 
 
+def validate_provider(args):
+    if getattr(args, "provider", "ollama") not in PROVIDERS:
+        raise ValueError("Unsupported provider")
+
+
 def require_local_provider(args):
     if getattr(args, "provider", "ollama") != "ollama":
-        raise ValueError("Sub2API paths are supported; its model transport is not connected")
+        raise ValueError("This benchmark is Ollama-only; use inference.py/evaluate.py for Sub2API")
 
 
 def run_identity(args):

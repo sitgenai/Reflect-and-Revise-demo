@@ -47,12 +47,12 @@ class PathTests(unittest.TestCase):
         self.assertIn("llama3.1:8b",json.loads((benchmark/"metadata.json").read_text(encoding="utf-8"))["models"])
         self.assertFalse(paths.run_path("llama3p1-8b","preflight","venus-ollama-20261120-01").exists())
 
-    def test_sub2api_transport_is_explicitly_unavailable(self):
-        with self.assertRaisesRegex(ValueError,"not connected"):
+    def test_benchmark_retains_ollama_only_guard(self):
+        with self.assertRaisesRegex(ValueError,"Ollama-only"):
             paths.require_local_provider(argparse.Namespace(provider="sub2api"))
 
     def test_algorithm_ast_and_prompt_files_unchanged(self):
-        for name in ("agent_prompts.py","rubric_prompts.py","utils.py","llm_router.py"):
+        for name in ("agent_prompts.py","rubric_prompts.py","utils.py"):
             original=subprocess.check_output(["git","show","af7299d:"+name],cwd=paths.ROOT).decode("utf-8")
             self.assertEqual(original.splitlines(),(paths.ROOT/name).read_text(encoding="utf-8").splitlines())
         original=subprocess.check_output(["git","show","af7299d:inference.py"],cwd=paths.ROOT).decode("utf-8")

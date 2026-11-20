@@ -1,3 +1,4 @@
+import llm_provider
 import experiment_paths
 import hashlib
 import json
@@ -127,7 +128,9 @@ def run_config(args):
     return {
         "arguments": vars(args),
         "experiment": experiment_paths.run_identity(args),
-        "runtime": ollama_metadata(args.model_name),
+        "runtime": (llm_provider.runtime(args.model_name) if getattr(args, "provider", "ollama") == "sub2api"
+                    else dict(ollama_metadata(args.model_name), provider="ollama",
+                              endpoint="http://localhost:11434/v1/chat/completions")),
         "scoring_params": SCORING_PARAMS,
         "revision_params": REVISION_PARAMS,
         "algorithm_seed": SEED,

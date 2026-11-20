@@ -1,3 +1,4 @@
+import llm_provider
 import experiment_paths
 import reliability
 from inference import prepare_dataset, evaluate_on_rubric, ASYNC_BATCH_SIZE, get_llm_responses_batch_async, calculate_accuracy, calculate_qwk_for_batch, quality_to_desired_rating
@@ -78,8 +79,9 @@ def return_inference_rubric_path(args, model_name):
     return str(path)
 
 
+@llm_provider.provider_entry
 async def main(args):
-    experiment_paths.require_local_provider(args)
+    experiment_paths.validate_provider(args)
     evaluation_prompt, current_rubric, train_data, val_data, test_data = prepare_dataset(args.dataset, args.seed_prompt)
     if args.dataset == 'ASAP2':
         if args.test_size is not None or args.method != 'zero_shot' or args.api_params is not None:
@@ -132,6 +134,7 @@ async def main(args):
         run_name = f'{args.method}_{args.optimize_method.split("_")[0]}_{args.seed_prompt}'
     result_dir = str(experiment_paths.output_path(args, "evaluation"))
     os.makedirs(result_dir, exist_ok=False)
+    llm_provider.set_log_directory(result_dir)
     if args.dataset == 'ASAP2' and args.optimize_method != 'no_optimize':
         config["source_optimization"] = str(experiment_paths.source_optimization(args).relative_to(experiment_paths.ROOT))
         config["source_rubric_sha256"] = reliability.rubric_version(current_rubric)

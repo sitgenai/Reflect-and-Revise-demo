@@ -22,6 +22,7 @@ import checkpoint
 import inference
 import experiment_paths
 import llm_router
+import llm_provider
 import reliability
 from utils import prepare_asap2_dataset
 
@@ -279,8 +280,7 @@ class Run:
                 self.stage = "baseline"
             else:
                 self.stage = "candidate_scoring" if self.scoring_batches > self.parent_count * self.monte_carlo_runs else "parent_scoring"
-            key = hashlib.sha256(json.dumps([model_name, config, messages], ensure_ascii=False,
-                                            sort_keys=True).encode()).hexdigest()
+            key = llm_provider.request_fingerprint(messages, model_name, config)
             old = self.journal.prior(self.round, ordinal, key)
             if old is not None:
                 self.replayed += 1

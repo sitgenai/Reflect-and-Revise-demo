@@ -1,3 +1,4 @@
+import llm_provider
 from functools import partial
 import reliability
 import checkpoint
@@ -375,8 +376,9 @@ def prepare_dataset(dataset_name, seed_prompt='expert'):
 
 import random
 import copy
+@llm_provider.provider_entry
 async def main(args):
-    experiment_paths.require_local_provider(args)
+    experiment_paths.validate_provider(args)
     args.with_rationale = args.with_rationale == 'True'
     evaluation_prompt, current_rubric, train_data, _, _ = prepare_dataset(args.dataset, args.seed_prompt)
     if args.seed_prompt == 'self':
@@ -424,6 +426,7 @@ async def main(args):
     elif not os.path.isdir(result_dir):
         raise FileNotFoundError(result_dir)
 
+    llm_provider.set_log_directory(result_dir)
     with checkpoint.exclusive_writer(result_dir) if venus else nullcontext():
         await optimize(args, result_dir, model_name, params, revision_params,
                        train_data, evaluation_prompt, current_rubric, seed, resume)
