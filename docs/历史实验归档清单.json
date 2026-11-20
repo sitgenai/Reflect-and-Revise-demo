@@ -1,0 +1,218 @@
+{
+  "archive_date": "2026-11-20",
+  "verification": "Every file checked for relative path, byte length and SHA-256 before and after move; directory structure preserved",
+  "trials": [
+    {
+      "original_path": "optimization_trials/trial_asap2-local-smoke-01",
+      "archived_path": "archive/early_experiments/optimization_trials/trial_asap2-local-smoke-01",
+      "files": [
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/best_rubric.txt",
+          "bytes": 4321,
+          "sha256": "0ed3d4543ff7e2bcbab595a60e4afe755f809f55d0fe60cda5e90b5dab415d95"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/initial_rubric.txt",
+          "bytes": 4504,
+          "sha256": "b065171d499ab48d3fb0c1a1b953c7995e9f0a4f327b9977f94f70c3c73261f7"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/train_accuracy.txt",
+          "bytes": 25,
+          "sha256": "2000e8a57696360085aa7ac68cdb4a92455966d1bd2f1cb8773c5d53a8ed7450"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/train_qwk.txt",
+          "bytes": 25,
+          "sha256": "b232aaf0f2b8bfbc5b18a23c2f29d07620abf8a1dcd038ad2e0f4f0c3ea0aa9b"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/train_score_top_candidates.txt",
+          "bytes": 93,
+          "sha256": "630bbe8880fcba3c2f11a674e798b64cf2160edf45aec2121d737117f73bded2"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/train_score.txt",
+          "bytes": 182,
+          "sha256": "1b76e1d150d44848e9f1f4c6237a3eada3cd4f99afd54e7219c57dfba0d04faf"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/best_rubric/step_1_top1.txt",
+          "bytes": 4321,
+          "sha256": "0ed3d4543ff7e2bcbab595a60e4afe755f809f55d0fe60cda5e90b5dab415d95"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/rubric_evolutions/step_1_mc_0_bs_2_top1.txt",
+          "bytes": 4321,
+          "sha256": "0ed3d4543ff7e2bcbab595a60e4afe755f809f55d0fe60cda5e90b5dab415d95"
+        }
+      ],
+      "directories": [
+        "ASAP2",
+        "ASAP2/qwen2.5_7b",
+        "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1",
+        "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/best_rubric",
+        "ASAP2/qwen2.5_7b/base_expert_True_train4_iteration1_top1_bs2_mc1/rubric_evolutions"
+      ],
+      "file_count": 8,
+      "total_bytes": 17792
+    },
+    {
+      "original_path": "evaluation_trials/trial_asap2-local-smoke-01",
+      "archived_path": "archive/early_experiments/evaluation_trials/trial_asap2-local-smoke-01",
+      "files": [
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_base_expert_True_train4_iteration1_top1_bs2_mc1/accuracy.txt",
+          "bytes": 4,
+          "sha256": "a30a043314fa89294fa2c1c989a01fbb5329e5c085a5c5a8d27317656de24ae0"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_base_expert_True_train4_iteration1_top1_bs2_mc1/qwk.txt",
+          "bytes": 3,
+          "sha256": "f3e360d89952f40d3b79d0b07dd0b94f1cbf9017cba5d2a5f8128e4146d6e3c1"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_base_expert_True_train4_iteration1_top1_bs2_mc1/results.jsonl",
+          "bytes": 9991,
+          "sha256": "a6d2712f97a124fde078e957c6f198f8a2e0562154e2c7fa18450f787c4d0ad4"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_base_expert_True_train4_iteration1_top1_bs2_mc1/rubric.txt",
+          "bytes": 4321,
+          "sha256": "0ed3d4543ff7e2bcbab595a60e4afe755f809f55d0fe60cda5e90b5dab415d95"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/accuracy.txt",
+          "bytes": 4,
+          "sha256": "a30a043314fa89294fa2c1c989a01fbb5329e5c085a5c5a8d27317656de24ae0"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/qwk.txt",
+          "bytes": 18,
+          "sha256": "88b259814ab1f42607f2e84cf2f0fa3892951b470067e0e98d49c19de9311996"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/results.jsonl",
+          "bytes": 10069,
+          "sha256": "0eb572b30dd90034d084daa820afa8965b47adf7dcb01b0ddda1131b93a2b7bb"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/rubric.txt",
+          "bytes": 4504,
+          "sha256": "b065171d499ab48d3fb0c1a1b953c7995e9f0a4f327b9977f94f70c3c73261f7"
+        }
+      ],
+      "directories": [
+        "ASAP2",
+        "ASAP2/qwen2.5_7b",
+        "ASAP2/qwen2.5_7b/zero_shot_base_expert_True_train4_iteration1_top1_bs2_mc1",
+        "ASAP2/qwen2.5_7b/zero_shot_no_expert"
+      ],
+      "file_count": 8,
+      "total_bytes": 28914
+    },
+    {
+      "original_path": "evaluation_trials/trial_asap2-local-matched-01",
+      "archived_path": "archive/early_experiments/evaluation_trials/trial_asap2-local-matched-01",
+      "files": [
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/accuracy.txt",
+          "bytes": 4,
+          "sha256": "a30a043314fa89294fa2c1c989a01fbb5329e5c085a5c5a8d27317656de24ae0"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/qwk.txt",
+          "bytes": 3,
+          "sha256": "f3e360d89952f40d3b79d0b07dd0b94f1cbf9017cba5d2a5f8128e4146d6e3c1"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/results.jsonl",
+          "bytes": 9857,
+          "sha256": "976577c3bb6fba1dd063b092eae9e7c9d4c538d7649413d02c9773078dfefdf8"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/zero_shot_no_expert/rubric.txt",
+          "bytes": 4504,
+          "sha256": "b065171d499ab48d3fb0c1a1b953c7995e9f0a4f327b9977f94f70c3c73261f7"
+        }
+      ],
+      "directories": [
+        "ASAP2",
+        "ASAP2/qwen2.5_7b",
+        "ASAP2/qwen2.5_7b/zero_shot_no_expert"
+      ],
+      "file_count": 4,
+      "total_bytes": 14368
+    },
+    {
+      "original_path": "optimization_trials/trial_asap2-venus-original-acceptance-12-01",
+      "archived_path": "archive/early_experiments/optimization_trials/trial_asap2-venus-original-acceptance-12-01",
+      "files": [
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/best_rubric.txt",
+          "bytes": 4504,
+          "sha256": "b065171d499ab48d3fb0c1a1b953c7995e9f0a4f327b9977f94f70c3c73261f7"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/initial_rubric.txt",
+          "bytes": 4504,
+          "sha256": "b065171d499ab48d3fb0c1a1b953c7995e9f0a4f327b9977f94f70c3c73261f7"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/run_config.json",
+          "bytes": 1659,
+          "sha256": "a410fd808d5eb9b9a3f60bd949ccb596efd906485393af7985f9d5cc33f8f7ef"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/sampling.jsonl",
+          "bytes": 253,
+          "sha256": "ea32a17d53421a79e2d596f4da5446503a143489f0e21973c12851a9cb456c76"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/scoring.jsonl",
+          "bytes": 67433,
+          "sha256": "e2763e4a86eebfe639327daf72ab7d3a31b1c92e64c567adda860a172acf440c"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/train_accuracy.txt",
+          "bytes": 42,
+          "sha256": "d241fb21c10d31eac6f39e33f197308b11d2a5e15365614baa36ba0b6fcd9a9f"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/train_qwk.txt",
+          "bytes": 42,
+          "sha256": "2c7e6aa7bee83668f021ac2bf44fb1475825126ca9bfd6294b438a19553dae49"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/train_score_top_candidates.txt",
+          "bytes": 125,
+          "sha256": "a8e6f8589be979fbca6e6613cf62f79f24aa39af3fb8decc2e5b64f9799c51ee"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/train_score.txt",
+          "bytes": 216,
+          "sha256": "6c9ada05c03f4db757d0bf0360bedfe34a2f96094c97b23072a99c1941cfcf93"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/best_rubric/step_1_top1.txt",
+          "bytes": 4504,
+          "sha256": "b065171d499ab48d3fb0c1a1b953c7995e9f0a4f327b9977f94f70c3c73261f7"
+        },
+        {
+          "path": "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/rubric_evolutions/step_1_mc_0_bs_2_top1.txt",
+          "bytes": 4051,
+          "sha256": "d53e95b4ed31794255d6e81ec734b573f46d080da69833c5fe3aab303abf7706"
+        }
+      ],
+      "directories": [
+        "ASAP2",
+        "ASAP2/qwen2.5_7b",
+        "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1",
+        "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/best_rubric",
+        "ASAP2/qwen2.5_7b/base_expert_True_train12_iteration1_top1_bs2_mc1/rubric_evolutions"
+      ],
+      "file_count": 11,
+      "total_bytes": 87333
+    }
+  ]
+}
