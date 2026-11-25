@@ -35,6 +35,38 @@ def endpoint():
     return base + "/responses"
 
 
+def parameter_profile():
+    value = os.environ.get("SUB2API_PROFILE", "standard").strip()
+    if value not in ("standard", "codex_oauth"):
+        raise ValueError("SUB2API_PROFILE must be standard or codex_oauth")
+    return value
+
+
+def parameter_audit(config):
+    original = dict(config or {})
+    # Preserve the router's existing standard-path user normalization.
+    from llm_router import _normalize_openrouter_user
+    sent = _normalize_openrouter_user(original)
+    if "max_output_tokens" in sent and "max_tokens" in sent:
+        raise ValueError("Specify only one output token limit")
+    if "max_tokens" in sent:
+        sent["max_output_tokens"] = sent.pop("max_tokens")
+    if set(sent) - {"max_output_tokens", "temperature", "seed", "user"}:
+        raise ValueError("Unsupported Responses parameter")
+    removed = {}
+    if parameter_profile() == "codex_oauth":
+        for name in ("seed", "temperature", "max_output_tokens", "user"):
+            if name in sent:
+                sent.pop(name)
+                removed[name] = (
+                    "Unsupported by upstream (HTTP 400 observed)"
+                    if name == "seed" else
+                    "Not effective: deployment-reported Codex OAuth route strips this field"
+                )
+    return {"profile": parameter_profile(), "original_parameters": original,
+            "sent_parameters": sent, "removed_parameters": removed}
+
+
 def retry_limit():
     value = int(os.environ.get("SUB2API_HTTP_RETRIES", "0"))
     if not 0 <= value <= 3:
@@ -60,6 +92,7 @@ def provider_entry(function):
             endpoint()
             headers()
             retry_limit()
+            parameter_profile()
         token = _SELECTED.set(provider)
         log_token = _LOG.set(None)
         try:
@@ -77,20 +110,21 @@ def set_log_directory(directory):
 def runtime(model):
     return {"provider": "sub2api", "model": model, "endpoint": endpoint(),
             "api": "responses", "remote_version": "unverified",
-            "http_retries": retry_limit(), "seed_support": "unverified_extension",
-            "output_limit_mapping": "max_tokens -> max_output_tokens",
-            "async_timeout_seconds": 90}
+            "http_retries": retry_limit(), "seed_support": ("not_sent_unsupported" if parameter_profile() == "codex_oauth" else "unverified_extension"),
+            "output_limit_mapping": ("not_sent_not_enforced" if parameter_profile() == "codex_oauth" else "max_tokens -> max_output_tokens"),
+            "request_fingerprint_version": 2,
+            "async_timeout_seconds": 90,
+            "parameter_profile": parameter_profile(),
+            "parameter_policy": (
+                {"seed": "not_sent_unsupported", "temperature": "not_sent_not_effective",
+                 "output_token_limit": "not_sent_not_enforced", "user": "not_sent",
+                 "evidence": "deployment report: Sub2API 0.2.23 Codex OAuth Responses"}
+                if parameter_profile() == "codex_oauth" else "standard_passthrough"),
+            }
 
 
 def parameters(config):
-    values = dict(config or {})
-    if "max_output_tokens" in values and "max_tokens" in values:
-        raise ValueError("Specify only one output token limit")
-    if "max_tokens" in values:
-        values["max_output_tokens"] = values.pop("max_tokens")
-    if set(values) - {"max_output_tokens", "temperature", "seed", "user"}:
-        raise ValueError("Unsupported Responses parameter")
-    return values
+    return parameter_audit(config)["sent_parameters"]
 
 
 def payload(messages, model, config):
@@ -107,8 +141,12 @@ def payload(messages, model, config):
 def request_fingerprint(messages, model, config):
     provider = current_provider()
     url = endpoint() if provider == "sub2api" else "http://localhost:11434/v1/chat/completions"
+    identity = [provider, url, model, config, messages]
+    if provider == "sub2api":
+        # Include policy and effective parameters; retain original parameters too.
+        identity.append(parameter_audit(config))
     return hashlib.sha256(json.dumps(
-        [provider, url, model, config, messages], ensure_ascii=False, sort_keys=True
+        identity, ensure_ascii=False, sort_keys=True
     ).encode()).hexdigest()
 
 
@@ -171,6 +209,10 @@ def record(identity, attempt, started, status, outcome, data=None):
     data = data if isinstance(data, dict) else {}
     row = dict(identity, http_attempt=attempt + 1, http_status=status, outcome=outcome,
                elapsed_s=time.monotonic() - started, usage=usage_metadata(data))
+    row["response_status"] = data.get("status") if data.get("status") in ("completed", "incomplete", "failed", "cancelled", "queued", "in_progress") else None
+    details = data.get("incomplete_details")
+    reason = details.get("reason") if isinstance(details, dict) else None
+    row["incomplete_reason"] = reason if reason in ("max_output_tokens", "content_filter") else None
     # Only allow bounded response identifiers, never arbitrary upstream error text.
     import re
     for name in ("id", "model"):
@@ -179,13 +221,22 @@ def record(identity, attempt, started, status, outcome, data=None):
             key = os.environ.get("SUB2API_API_KEY", "").strip()
             if not key or key not in value:
                 row["response_" + name] = value
+    import request_journal
+    request_journal.note_transport(row)
+    key = os.environ.get("SUB2API_API_KEY", "").strip()
+    serialized = json.dumps(row, ensure_ascii=False)
+    if key:
+        # JSON escaping can change the representation of a credential.
+        escaped = json.dumps(key, ensure_ascii=False)[1:-1]
+        serialized = serialized.replace(escaped, "[REDACTED]")
     with path.open("a", encoding="utf-8") as output:
-        output.write(json.dumps(row, ensure_ascii=False) + "\n")
+        output.write(serialized + "\n")
 
 
 def identity(messages, model, config):
     return {"logical_request_id": uuid4().hex, "request_fingerprint": request_fingerprint(messages, model, config),
-            "provider": "sub2api", "request_model": model, "endpoint": endpoint()}
+            "provider": "sub2api", "request_model": model, "endpoint": endpoint(),
+            "parameter_adaptation": parameter_audit(config)}
 
 
 async def get_response_async(messages, model, config, session=None, timeout=90, retry_delay=1.0):

@@ -1,3 +1,4 @@
+import request_journal
 import llm_provider
 from functools import partial
 import reliability
@@ -279,6 +280,7 @@ async def evaluate_on_rubric(model_name, params, batch, rubric, evaluation_promp
         sub_batch = batch[i:i + ASYNC_BATCH_SIZE]
         messages = [data['messages'] for data in sub_batch]
         send = partial(get_llm_responses_batch_async, model_name=model_name, config=params, concurrency=ASYNC_CONCURRENCY)
+        send = request_journal.scoring_sender(send, sub_batch, messages, i)
         if dataset == 'ASAP2' and log_path is not None:
             responses = await reliability.score_batch(send, messages, sub_batch, rubric, parse_rationale, log_path)
         else:
@@ -428,8 +430,9 @@ async def main(args):
 
     llm_provider.set_log_directory(result_dir)
     with checkpoint.exclusive_writer(result_dir) if venus else nullcontext():
-        await optimize(args, result_dir, model_name, params, revision_params,
-                       train_data, evaluation_prompt, current_rubric, seed, resume)
+        async with request_journal.experiment(result_dir, args):
+            await optimize(args, result_dir, model_name, params, revision_params,
+                           train_data, evaluation_prompt, current_rubric, seed, resume)
 
 
 async def optimize(args, result_dir, model_name, params, revision_params,
@@ -448,6 +451,7 @@ async def optimize(args, result_dir, model_name, params, revision_params,
             reliability.write_config(result_dir, config)
             checkpoint.save(result_dir, config, 0, [], None, None, rng, "pending_baseline")
 
+    request_journal.bind_config(config)
     max_evolution_steps = args.iteration
     batch_sizes = args.batch_sizes
     monte_carlo_runs = args.monte_carlo_runs
@@ -463,7 +467,7 @@ async def optimize(args, result_dir, model_name, params, revision_params,
         score_rubric = partial(evaluate_on_rubric, log_path=log_path)
         os.makedirs(os.path.join(phase_dir, 'rubric_evolutions'), exist_ok=True)
         os.makedirs(os.path.join(phase_dir, 'best_rubric'), exist_ok=True)
-        _, train_accuracy, train_qwk = await score_rubric(model_name, params, train_data, current_rubric, evaluation_prompt, args.dataset)
+        _, train_accuracy, train_qwk = await request_journal.label(score_rubric, round=0, stage="baseline")(model_name, params, train_data, current_rubric, evaluation_prompt, args.dataset)
 
         if train_qwk is None:
             raise ValueError("Initial rubric QWK is undefined; see the current round scoring.jsonl")
@@ -492,7 +496,7 @@ async def optimize(args, result_dir, model_name, params, revision_params,
         log_path = os.path.join(phase_dir, 'scoring.jsonl') if venus else None
         score_rubric = partial(evaluate_on_rubric, log_path=log_path)
         async def evolve_rubrics_for_candidate(step_idx, mc_idx, k_idx, candidate_rubric):
-            train_responses, _, _ = await score_rubric(
+            train_responses, _, _ = await request_journal.label(score_rubric, round=step_idx+1, stage="parent_scoring", mc=mc_idx, parent_position=k_idx)(
                 model_name, params, train_data, candidate_rubric, evaluation_prompt, args.dataset
             )
             failed_examples = []
@@ -541,7 +545,7 @@ async def optimize(args, result_dir, model_name, params, revision_params,
                         examples=examples_str
                     )
                 # print(prompt_for_evolution)
-                evolution_response = await get_llm_response_async(
+                evolution_response = await request_journal.label(get_llm_response_async, round=step_idx+1, stage="revision", mc=mc_idx, parent_position=k_idx, batch_size=batch_size, sampled_essay_ids=[essay["essay_id"] for essay in failed_examples_batch])(
                     [{"role": "user", "content": prompt_for_evolution}],
                     model_name,
                     revision_params
@@ -606,8 +610,8 @@ async def optimize(args, result_dir, model_name, params, revision_params,
         if args.model_name.startswith('openai/') or args.model_name.startswith('google/'):
             # deal with every 5 candidates in parallel to avoid rate limits
             eval_tasks = [
-                score_rubric(model_name, params, train_data, candidate, evaluation_prompt, args.dataset)
-                for candidate in rubric_candidates
+                request_journal.label(score_rubric, round=step+1, stage="candidate_scoring", candidate_position=candidate_position)(model_name, params, train_data, candidate, evaluation_prompt, args.dataset)
+                for candidate_position, candidate in enumerate(rubric_candidates)
             ]
             print(len(eval_tasks), "candidates to evaluate.")
             eval_results = []
@@ -622,7 +626,7 @@ async def optimize(args, result_dir, model_name, params, revision_params,
         else:
             # execute in sequence to avoid rate limits
             for candidate in rubric_candidates:
-                _, candidate_train_accuracy, candidate_train_qwk = await score_rubric(
+                _, candidate_train_accuracy, candidate_train_qwk = await request_journal.label(score_rubric, round=step+1, stage="candidate_scoring", candidate_position=len(new_top_k_candidates))(
                     model_name,
                     params,
                     train_data,

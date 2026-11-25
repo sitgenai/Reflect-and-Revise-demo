@@ -17,7 +17,7 @@ import inference
 import evaluate
 import experiment_paths
 
-ENV={"SUB2API_BASE_URL":"http://192.168.0.3:8080/v1","SUB2API_API_KEY":"unit-test-private-value","SUB2API_HTTP_RETRIES":"0"}
+ENV={"SUB2API_BASE_URL":"http://192.168.0.3:8080/v1","SUB2API_API_KEY":"unit-test-private-value","SUB2API_HTTP_RETRIES":"0","SUB2API_PROFILE":"standard"}
 MESSAGES=[{"role":"user","content":"Rationale and Rating, unchanged."}]
 PARAMS={"temperature":0,"max_tokens":512,"seed":1}
 SUCCESS={"id":"resp_test","model":"gpt-5.6-sol","status":"completed",
@@ -95,6 +95,7 @@ class ParserTests(unittest.TestCase):
             with self.assertRaises(provider.ProviderError):
                 provider.response_text(data)
 
+    @patch.dict("os.environ", {"SUB2API_PROFILE":"standard"})
     def test_parameters_preserved_and_input_roles(self):
         body=provider.payload(MESSAGES,"gpt-5.6-sol",PARAMS)
         self.assertEqual(body["input"],MESSAGES)
@@ -332,3 +333,78 @@ class EntryPointTests(unittest.IsolatedAsyncioTestCase):
                 await using("sub2api",request)
             self.assertNotIn(ENV["SUB2API_API_KEY"],str(error.exception))
             self.assertEqual(post.call_count,1)
+
+class CodexProfileTests(unittest.IsolatedAsyncioTestCase):
+    async def test_codex_transport_audit_usage_and_no_credential(self):
+        env = dict(ENV, SUB2API_PROFILE="codex_oauth")
+        params = dict(PARAMS, user=ENV["SUB2API_API_KEY"])
+        with patch.dict("os.environ", env), tempfile.TemporaryDirectory() as directory:
+            session = session_with(Response())
+            async def call():
+                provider.set_log_directory(directory)
+                return await llm_router.get_llm_response_async(
+                    MESSAGES, "gpt-5.6-sol", params, session=session)
+            self.assertIn("Rating: 4", await using("sub2api", call))
+            body = session.post.call_args.kwargs["json"]
+            self.assertEqual(set(body), {"model", "input", "stream"})
+            text = (Path(directory)/"transport.jsonl").read_text()
+            self.assertNotIn(ENV["SUB2API_API_KEY"], text)
+            row = json.loads(text)
+            audit = row["parameter_adaptation"]
+            self.assertEqual(audit["original_parameters"]["seed"], 1)
+            self.assertEqual(audit["sent_parameters"], {})
+            self.assertEqual(set(audit["removed_parameters"]),
+                             {"seed", "temperature", "max_output_tokens", "user"})
+            self.assertEqual(row["usage"]["total_tokens"], 30)
+            self.assertEqual(row["response_status"], "completed")
+            self.assertEqual(params["seed"], 1)
+
+    async def test_profiles_and_original_params_have_distinct_fingerprints(self):
+        with patch.dict("os.environ", dict(ENV, SUB2API_PROFILE="standard")):
+            async def key():
+                return provider.request_fingerprint(MESSAGES, "gpt", PARAMS)
+            standard = await using("sub2api", key)
+            with patch.dict("os.environ", {"SUB2API_PROFILE":"codex_oauth"}):
+                codex = await using("sub2api", key)
+                async def changed():
+                    return provider.request_fingerprint(MESSAGES, "gpt", dict(PARAMS, seed=2))
+                self.assertNotEqual(codex, await using("sub2api", changed))
+            self.assertNotEqual(standard, codex)
+
+    async def test_profile_change_rejected_by_checkpoint(self):
+        args = argparse.Namespace(provider="sub2api", model_name="gpt",
+            model_id="gpt", run_id="venus-sub2api-20261125-01", trial="x", iteration=1)
+        with patch.dict("os.environ", dict(ENV, SUB2API_PROFILE="codex_oauth")), tempfile.TemporaryDirectory() as directory:
+            config = checkpoint.enrich_config(reliability.run_config(args), 4, 1)
+            checkpoint.save(directory, config, 1, [], "rubric", 0.5, random.Random(1), "scored")
+            self.assertEqual(checkpoint.load(directory, config, random.Random(1))["next_round"], 1)
+            with patch.dict("os.environ", {"SUB2API_PROFILE":"standard"}):
+                other = checkpoint.enrich_config(reliability.run_config(args), 4, 1)
+                with self.assertRaisesRegex(ValueError, "runtime"):
+                    checkpoint.load(directory, other, random.Random(1))
+
+    async def test_ollama_ignores_profile_and_preserves_all_params(self):
+        with patch.dict("os.environ", {"SUB2API_PROFILE":"codex_oauth"}):
+            session = session_with(Response(data={"choices":[{"message":{"content":"local"}}]}))
+            text = await llm_router.get_llm_response_async(MESSAGES, "gemma3:12b", PARAMS, session=session)
+            self.assertEqual(text, "local")
+            self.assertEqual(session.post.call_args.kwargs["json"],
+                             dict(model="gemma3:12b", messages=MESSAGES, **PARAMS))
+
+    async def test_codex_400_is_not_adapted_or_retried(self):
+        with patch.dict("os.environ", dict(ENV, SUB2API_PROFILE="codex_oauth")):
+            session = session_with(Response(status=400))
+            with self.assertRaisesRegex(provider.ProviderError, "HTTP 400"):
+                await using("sub2api", lambda: provider.get_response_async(
+                    MESSAGES, "gpt", PARAMS, session=session))
+            self.assertEqual(session.post.call_count, 1)
+
+    async def test_standard_normalization_and_unknown_profile(self):
+        with patch.dict("os.environ", {"SUB2API_PROFILE":"standard"}):
+            original = dict(PARAMS, user="a"*200)
+            expected = llm_router._normalize_openrouter_user(original)
+            expected["max_output_tokens"] = expected.pop("max_tokens")
+            self.assertEqual(provider.parameters(original), expected)
+        with patch.dict("os.environ", {"SUB2API_PROFILE":"typo"}):
+            with self.assertRaises(ValueError):
+                provider.parameters(PARAMS)

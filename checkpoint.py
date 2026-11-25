@@ -51,7 +51,7 @@ def exclusive_writer(directory):
 def enrich_config(config, batch_size, concurrency):
     root = Path(__file__).resolve().parent
     files = ("checkpoint.py", "inference.py", "reliability.py", "utils.py",
-             "llm_router.py", "agent_prompts.py", "rubric_prompts.py", "experiment_paths.py", "llm_provider.py")
+             "llm_router.py", "agent_prompts.py", "rubric_prompts.py", "experiment_paths.py", "llm_provider.py", "request_journal.py")
     config["arguments"] = {key: value for key, value in config["arguments"].items() if key != "resume"}
     config["code_sha256"] = {
         name: hashlib.sha256((root / name).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
@@ -68,12 +68,15 @@ def enrich_config(config, batch_size, concurrency):
         ).strip()
     except (OSError, subprocess.CalledProcessError):
         config["git_head"] = None
+    if config["arguments"].get("provider") == "sub2api":
+        import request_journal
+        config["request_journal"] = dict(request_journal.POLICY)
     return config
 
 
 def save(directory, config, next_round, top_k, best_rubric, best_qwk, rng, phase_status):
     state = {
-        "schema": 1, "config": config, "next_round": next_round, "top_k": top_k,
+        "schema": 2 if "request_journal" in config else 1, "config": config, "next_round": next_round, "top_k": top_k,
         "best_rubric": best_rubric, "best_qwk": best_qwk,
         "random_state": rng.getstate(), "phase_status": phase_status,
     }
@@ -82,8 +85,9 @@ def save(directory, config, next_round, top_k, best_rubric, best_qwk, rng, phase
 
 def load(directory, config, rng):
     state = json.loads((Path(directory) / "checkpoint.json").read_text(encoding="utf-8"))
-    if state["schema"] != 1:
-        raise ValueError("Unsupported checkpoint schema")
+    expected_schema = 2 if "request_journal" in config else 1
+    if state["schema"] != expected_schema:
+        raise ValueError("Checkpoint schema mismatch; explicit migration required")
     recorded = state["config"]
     for key in (recorded.keys() | config.keys()) - {"git_head"}:
         if recorded.get(key) != config.get(key):

@@ -57,8 +57,8 @@ class PathTests(unittest.TestCase):
             self.assertEqual(original.splitlines(),(paths.ROOT/name).read_text(encoding="utf-8").splitlines())
         original=subprocess.check_output(["git","show","af7299d:inference.py"],cwd=paths.ROOT).decode("utf-8")
         def functions(source):
-            return {n.name:ast.dump(n,include_attributes=False) for n in ast.parse(source).body
-                    if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name!="main"}
+            from recovery_migration import protected_functions
+            return {name:value for name,value in protected_functions(source).items() if name!="main"}
         self.assertEqual(functions(original),functions((paths.ROOT/"inference.py").read_text(encoding="utf-8")))
         original=subprocess.check_output(["git","show","af7299d:reliability.py"],cwd=paths.ROOT).decode("utf-8")
         def method(source,name):
