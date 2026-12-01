@@ -1,0 +1,4 @@
+﻿model,start_JST_estimate,end_JST_estimate,natural_elapsed_hours_estimate,identified_attempt_windows_hours_estimate,successful_request_elapsed_hours,effective_compute_hours,test_evaluation_hours,interrupted_attempts,time_basis,last_resume_started_JST,last_start_elapsed_hours,replayed_requests_last_start,completed_UTC_explicit
+Qwen2.5 7B,2026-11-10T21:10:12+09:00,2026-11-12T00:09:07+09:00,26.9819380888674,13.147277261151208,,,,2,Filesystem estimates; pauses/retries included in natural elapsed time,,,,
+Llama3.1 8B,2026-11-17T06:01:40+09:00,2026-11-17T14:59:33+09:00,8.964599094059732,5.173575257261594,5.147352742249964,,,1,Filesystem estimates; pauses/retries included in natural elapsed time,2026-11-17T10:56:29+09:00,4.0514222222222225,2901,2026-11-17T05:59:33.401723+00:00
+Gemma3 12B,2026-11-20T23:17:12+09:00,2026-11-21T11:23:54+09:00,12.111656072802013,12.111646292540764,,,,0,Filesystem estimates; pauses/retries included in natural elapsed time,,,,
