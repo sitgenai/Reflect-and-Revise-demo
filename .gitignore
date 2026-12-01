@@ -24,3 +24,11 @@ evaluation_trials/
 !/reports/data/*.csv
 /reports/data/training_selected_predictions_20261126.csv
 /reports/analysis/LLM请求内容与Token消耗审计_20261129.md
+
+# Generated runtime state (all providers).
+*.sqlite*
+*.db
+*.log
+*.jsonl
+checkpoint.json
+.writer.lock

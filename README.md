@@ -1,30 +1,38 @@
-# Reflect-and-Revise 本地复现
+# Reflect-and-Revise（卒業研究）
 
-本项目在 ASAP 2.0 的 **Exploring Venus** 作文上复现 Reflect-and-Revise，用本地 Ollama 的 Qwen2.5 7B 进行评分、分析误判并迭代修订评分标准（Rubric）。
+## 研究概要
+Reflect-and-Reviseを、Ollama上のローカル言語モデルで再現する研究です。
+ASAP 2.0のExploring Venusを対象に、100編でRubricを改善し、独立した302編で評価します。
+作者実装と本研究の変更点は `docs/原始实现与本地适配差异.md` に記載しています。
 
-## 从这里开始
+## 使用技術
+- Python、Ollama、aiohttp、scikit-learn
+- Windows PowerShell（以下の実行例）
+- データセットは同梱していません。利用条件を確認して別途取得してください。
 
-1. [项目结构说明](docs/项目结构说明.md)：核心代码、测试和历史产物分别在哪里。
-2. [程序执行流程](docs/程序执行流程.md)：从读取作文到评分、QWK 计算、修订和断点恢复。
-3. [实验结果说明](docs/实验结果说明.md)：如何读五轮优化结果、逐篇日志和 Rubric。
-4. [跨模型实验目录](experiments/cross_model_evaluation/README.md)：后续对照实验的位置和数据边界。
-
-## 入口与离线检查
-
-在项目根目录的 PowerShell 中执行。正式 Venus 数据位于 `dataset/ASAP_2_Final_github_train.csv`，固定划分为 `asap2_venus_split.json`。项目使用现有 Python 虚拟环境。
-
+## 実行方法
+プロジェクトのルートで実行します。
 ```powershell
-.\.venv\Scripts\python.exe -B inference.py --help
-.\.venv\Scripts\python.exe -B evaluate.py --help
-.\.venv\Scripts\python.exe -B -m unittest -v test_venus_reliability test_checkpoint
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install aiohttp requests python-dotenv scikit-learn
+.\.venv\Scripts\python.exe -B -m unittest -v test_venus_reliability test_checkpoint test_experiment_paths
+ollama pull qwen2.5:7b
+$env:ASYNC_CONCURRENCY='1'
+$env:ASYNC_BATCH_SIZE='4'
+.\.venv\Scripts\python.exe -B -u inference.py --dataset ASAP2 --provider ollama --model_name qwen2.5:7b --model_id qwen2p5-7b --run_id venus-ollama-20261201-01 --seed_prompt expert --optimize_method base --with_rationale True --train_size 100 --sampling original --iteration 5 --top_k 3 --monte_carlo_runs 4 --batch_sizes 4 8 12
 ```
+CSVは `dataset/ASAP_2_Final_github_train.csv` に配置します。
+`asap2_venus_split.json` が指定するCSVのSHA-256とID一覧を使用します。
+結果は `experiments/<model-id>/optimization/<run-id>/` に保存します。
+再開時は、同じコマンドに `--resume` を追加します。
+独立評価の引数は `python evaluate.py --help` で確認できます。
+Ollamaの接続先は `http://localhost:11434/v1/chat/completions` です。
 
-`inference.py` 使用固定的 100 篇优化作文。 `evaluate.py` 的 Venus 路径使用固定的 302 篇留出作文。启动实际实验前应显式选择 `--dataset ASAP2`、核对模型和运行参数，并使用新的 trial 标识。历史运行参数保存在对应的 `run_config.json`。
-
-## 研究来源
-
-- [Automated Refinement of Essay Scoring Rubrics for Language Models via Reflect-and-Revise](https://aclanthology.org/2026.conll-main.47/)
-- [作者实现](https://github.com/kenoharada/Reflect-and-Revise)
-
-
-本次路径架构迁移及新命令见[统一实验目录说明](docs/统一实验目录说明.md)。历史运行配置保留原始身份，布局版本 2 用于后续新实验。
+## 参考文献・参考リポジトリ
+- Keno Harada, Lui Yoshida, Takeshi Kojima, Yusuke Iwasawa, Yutaka Matsuo.
+  Automated Refinement of Essay Scoring Rubrics for Language Models via Reflect-and-Revise.
+  [CoNLL 2026](https://aclanthology.org/2026.conll-main.47/)
+- [作者実装](https://github.com/kenoharada/Reflect-and-Revise)
+  基準commit: `5c0cd907e8f43f934960eedb1bc7ff04fc35527f`
+- 作者コードを含みます。再配布許諾は未確認のため、現時点では公開していません。
+  新しいライセンスは付与していません。公開前に作者コードの再配布許諾を確認します。
