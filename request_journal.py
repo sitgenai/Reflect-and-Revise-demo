@@ -34,6 +34,10 @@ def scope(**values):
         _SCOPE.reset(token)
 
 
+def current_scope():
+    return dict(_SCOPE.get())
+
+
 def label(function, **values):
     if _ACTIVE.get() is None:
         return function
@@ -115,7 +119,7 @@ class Journal:
         if not self.configured:
             raise ValueError("Request journal not bound to validated configuration")
         position = dict(_SCOPE.get())
-        if position.get("stage") not in ("baseline","parent_scoring","candidate_scoring","revision"):
+        if position.get("stage") not in ("baseline","parent_scoring","candidate_scoring","revision","evaluation"):
             raise ValueError("Missing logical request stage")
         required = {"round", "run_id"}
         if position["stage"] == "revision":
@@ -218,7 +222,7 @@ async def invoke(messages, model, config, send):
 
 @asynccontextmanager
 async def experiment(directory, args):
-    if getattr(args,"provider","ollama")!="sub2api" or args.dataset!="ASAP2":
+    if getattr(args,"provider","ollama")!="sub2api" or args.dataset not in ("ASAP2", "JP_GLOBAL1"):
         yield
         return
     journal = Journal(Path(directory)/POLICY["database"])

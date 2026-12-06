@@ -1,7 +1,9 @@
+import checkpoint
+from pathlib import Path
 import llm_provider
 import experiment_paths
 import reliability
-from inference import prepare_dataset, evaluate_on_rubric, ASYNC_BATCH_SIZE, get_llm_responses_batch_async, calculate_accuracy, calculate_qwk_for_batch, quality_to_desired_rating
+from inference import prepare_dataset, evaluate_on_rubric, ASYNC_BATCH_SIZE, ASYNC_CONCURRENCY, get_llm_responses_batch_async, calculate_accuracy, calculate_qwk_for_batch, quality_to_desired_rating
 import json
 import asyncio
 import re
@@ -83,7 +85,7 @@ def return_inference_rubric_path(args, model_name):
 async def main(args):
     experiment_paths.validate_provider(args)
     evaluation_prompt, current_rubric, train_data, val_data, test_data = prepare_dataset(args.dataset, args.seed_prompt)
-    if args.dataset == 'ASAP2':
+    if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
         if args.test_size is not None or args.method != 'zero_shot' or args.api_params is not None:
             raise ValueError("Venus evaluation uses the entire pinned test set and fixed zero-shot scoring parameters")
         config = reliability.run_config(args)
@@ -94,8 +96,7 @@ async def main(args):
     else:
         rubric_path = return_inference_rubric_path(args, args.model_name)
         if rubric_path is not None:
-            if args.dataset == 'ASAP2':
-                from pathlib import Path
+            if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
                 training = json.loads(Path(rubric_path).with_name("run_config.json").read_text(encoding="utf-8"))
                 checkpoint_path = Path(rubric_path).with_name("checkpoint.json")
                 if checkpoint_path.exists():
@@ -106,7 +107,7 @@ async def main(args):
                 for key in ("split_sha256", "runtime", "scoring_params"):
                     if training[key] != config[key]:
                         raise ValueError(f"Training and evaluation differ in {key}")
-            if args.dataset != 'ASAP2' or not checkpoint_path.exists():
+            if args.dataset not in ('ASAP2', 'JP_GLOBAL1') or not checkpoint_path.exists():
                 with open(rubric_path, 'r', encoding="utf-8") as f:
                     current_rubric = f.read()
         else:
@@ -125,7 +126,7 @@ async def main(args):
 
     model_name = args.model_name
     params = (
-        reliability.SCORING_PARAMS.copy() if args.dataset == 'ASAP2'
+        reliability.SCORING_PARAMS.copy() if args.dataset in ('ASAP2', 'JP_GLOBAL1')
         else json.loads(args.api_params or '{"temperature":0.8,"max_tokens":8192}')
     )
     if args.optimize_method != 'no_optimize':
@@ -133,14 +134,28 @@ async def main(args):
     else:
         run_name = f'{args.method}_{args.optimize_method.split("_")[0]}_{args.seed_prompt}'
     result_dir = str(experiment_paths.output_path(args, "evaluation"))
-    os.makedirs(result_dir, exist_ok=False)
+    if getattr(args, "resume", False):
+        if args.dataset != "JP_GLOBAL1" or not os.path.isdir(result_dir):
+            raise ValueError("Evaluation resume requires an existing Japanese run")
+        if os.path.exists(os.path.join(result_dir, "qwk.txt")):
+            raise ValueError("Evaluation already completed")
+    else:
+        os.makedirs(result_dir, exist_ok=False)
     llm_provider.set_log_directory(result_dir)
-    if args.dataset == 'ASAP2' and args.optimize_method != 'no_optimize':
+    if args.dataset in ('ASAP2', 'JP_GLOBAL1') and args.optimize_method != 'no_optimize':
         config["source_optimization"] = str(experiment_paths.source_optimization(args).relative_to(experiment_paths.ROOT))
         config["source_rubric_sha256"] = reliability.rubric_version(current_rubric)
     log_path = None
-    if args.dataset == 'ASAP2':
-        reliability.write_config(result_dir, config)
+    if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
+        if args.dataset == "JP_GLOBAL1":
+            config = checkpoint.enrich_config(config, ASYNC_BATCH_SIZE, ASYNC_CONCURRENCY)
+        if not getattr(args, "resume", False):
+            reliability.write_config(result_dir, config)
+        else:
+            recorded = json.loads(Path(result_dir, "run_config.json").read_text(encoding="utf-8"))
+            if any(recorded.get(k) != config.get(k) for k in (recorded.keys() | config.keys()) - {"git_head"}):
+                raise ValueError("Evaluation resume configuration mismatch")
+            config = recorded
         log_path = os.path.join(result_dir, 'scoring.jsonl')
     # save rubric
     with open(os.path.join(result_dir, 'rubric.txt'), 'w', encoding="utf-8") as f:
@@ -153,10 +168,25 @@ async def main(args):
             model_name, params, test_data, current_rubric,
             evaluation_prompt, examples, args.dataset)
     else:
-        model_responses, test_accuracy, test_qwk = await evaluate_on_rubric(
-            model_name, params, test_data, current_rubric,
-            evaluation_prompt, args.dataset, log_path=log_path)
+        if args.dataset == "JP_GLOBAL1":
+            import request_journal
+            with checkpoint.exclusive_writer(result_dir):
+                async with request_journal.experiment(result_dir, args):
+                    request_journal.bind_config(config)
+                    with request_journal.scope(round=0, stage="evaluation"):
+                        model_responses, test_accuracy, test_qwk = await evaluate_on_rubric(
+                            model_name, params, test_data, current_rubric, evaluation_prompt, args.dataset, log_path=log_path)
+        else:
+            model_responses, test_accuracy, test_qwk = await evaluate_on_rubric(
+                model_name, params, test_data, current_rubric,
+                evaluation_prompt, args.dataset, log_path=log_path)
     
+    if args.dataset == "JP_GLOBAL1":
+        import japanese_dataset
+        metrics = japanese_dataset.metrics(model_responses, test_data)
+        metrics.update(qwk=test_qwk, accuracy=test_accuracy, split="independent_test")
+        with open(os.path.join(result_dir, "metrics.json"), "w", encoding="utf-8") as output:
+            json.dump(metrics, output, ensure_ascii=False, indent=2, allow_nan=False)
     results = []
     for model_response, data in zip(model_responses, test_data):
         essay_prompt, essay_response, annotated_score = data['essay_prompt'], data['response'], data['answer']
@@ -194,9 +224,10 @@ if __name__ == "__main__":
 
     parser.add_argument('--seed_prompt', type=str, choices=['simplest', 'simple', 'expert', 'self'], default='expert')
     parser.add_argument('--model_name', type=str, default=reliability.MODEL)
-    parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1', 'asap_2', 'asap_3', 'asap_4', 'asap_5', 'asap_6', 'asap_7', 'asap_8', 'ASAP2'])
+    parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1', 'asap_2', 'asap_3', 'asap_4', 'asap_5', 'asap_6', 'asap_7', 'asap_8', 'ASAP2', 'JP_GLOBAL1'])
     parser.add_argument('--api_params', type=str, default=None)
     parser.add_argument('--test_size', type=positive_int)
+    parser.add_argument('--resume', action='store_true')
     parser.add_argument('--few_shot_num', type=int, default=4)
     parser.add_argument('--with_rationale', type=str, default='True', choices=['True', 'False'])
     parser.add_argument('--iteration', type=int, default=10)

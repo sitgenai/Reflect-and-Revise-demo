@@ -57,7 +57,14 @@ def enrich_config(config, batch_size, concurrency):
         name: hashlib.sha256((root / name).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
         for name in files
     }
-    config["csv_sha256"] = json.loads(MANIFEST.read_text(encoding="utf-8"))["csv_sha256"]
+    if config["arguments"].get("dataset") == "JP_GLOBAL1":
+        import japanese_dataset
+        for name in ("japanese_dataset.py", "evaluate.py"):
+            config["code_sha256"][name] = hashlib.sha256((root / name).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+        config["data_sha256"] = japanese_dataset.sha(japanese_dataset.RAW)
+        config["rubric_sha256"] = japanese_dataset.sha(japanese_dataset.RUBRIC)
+    else:
+        config["csv_sha256"] = json.loads(MANIFEST.read_text(encoding="utf-8"))["csv_sha256"]
     config["execution"] = {
         "batch_size": batch_size, "concurrency": concurrency,
         "python": sys.version, "sklearn": sklearn.__version__,

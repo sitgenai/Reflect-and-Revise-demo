@@ -18,7 +18,7 @@ REVISION_PARAMS = {"temperature": 0.2, "max_tokens": 2048, "seed": SEED}
 MAX_SCORING_ATTEMPTS = 3
 
 
-def parse_venus_score(response):
+def parse_venus_score(response, score_range=(1, 6)):
     if not isinstance(response, str):
         return None, "request_error"
     ratings = re.findall(r"(?im)^\s*Rating:[ \t]*([^\r\n]*)", response)
@@ -27,18 +27,18 @@ def parse_venus_score(response):
     if len(ratings) != 1 or not re.fullmatch(r"-?[0-9]+", ratings[0].strip()):
         return None, "invalid_format"
     value = ratings[0].strip()
-    if value not in ("1", "2", "3", "4", "5", "6"):
+    if value not in tuple(str(i) for i in range(score_range[0], score_range[1] + 1)):
         return None, "out_of_range" if not value.startswith("0") or value == "0" else "invalid_format"
     return int(value), "ok"
 
 
-def venus_qwk(pairs, total):
+def venus_qwk(pairs, total, score_range=(1, 6)):
     if not pairs or len(pairs) / total < 0.90:
         return None
     truth, predicted = zip(*pairs)
     if len(set(truth + predicted)) == 1:
         return None
-    value = float(cohen_kappa_score(truth, predicted, labels=range(1, 7), weights="quadratic"))
+    value = float(cohen_kappa_score(truth, predicted, labels=range(score_range[0], score_range[1] + 1), weights="quadratic"))
     return value if math.isfinite(value) else None
 
 
@@ -77,7 +77,7 @@ def append_records(path, records):
             output.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-async def score_batch(send, messages, essays, rubric, parse_rationale, log_path):
+async def score_batch(send, messages, essays, rubric, parse_rationale, log_path, *, score_range=(1, 6)):
     responses = [None] * len(essays)
     attempts = [[] for _ in essays]
     pending = list(range(len(essays)))
@@ -90,7 +90,7 @@ async def score_batch(send, messages, essays, rubric, parse_rationale, log_path)
             raise ValueError("Scoring responses do not match the request count")
         retry = []
         for index, response in zip(pending, received):
-            score, status = parse_venus_score(response)
+            score, status = parse_venus_score(response, score_range)
             attempts[index].append({"status": status, "response": response if isinstance(response, str) else str(response)})
             responses[index] = response if score is not None else None
             if score is None:
@@ -99,7 +99,7 @@ async def score_batch(send, messages, essays, rubric, parse_rationale, log_path)
 
     records = []
     for essay, response, history in zip(essays, responses, attempts):
-        score, _ = parse_venus_score(response)
+        score, _ = parse_venus_score(response, score_range)
         records.append({
             "essay_id": essay["essay_id"],
             "human_score": essay["answer"],
@@ -125,7 +125,11 @@ def ollama_metadata(model):
 
 
 def run_config(args):
-    return {
+    split = MANIFEST
+    if getattr(args, "dataset", None) == "JP_GLOBAL1":
+        import japanese_dataset
+        split = japanese_dataset.MANIFEST
+    result = {
         "arguments": vars(args),
         "experiment": experiment_paths.run_identity(args),
         "runtime": (llm_provider.runtime(args.model_name) if getattr(args, "provider", "ollama") == "sub2api"
@@ -134,9 +138,13 @@ def run_config(args):
         "scoring_params": SCORING_PARAMS,
         "revision_params": REVISION_PARAMS,
         "algorithm_seed": SEED,
-        "split_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+        "split_sha256": hashlib.sha256(split.read_bytes()).hexdigest(),
         "scoring_attempt_limit": MAX_SCORING_ATTEMPTS,
     }
+    if getattr(args, "dataset", None) == "JP_GLOBAL1":
+        result["dataset"] = json.loads(split.read_text(encoding="utf-8"))
+        result["dataset"]["prompt_sha256"] = rubric_version(japanese_dataset.QUESTION)
+    return result
 
 
 def write_config(directory, config):

@@ -105,3 +105,19 @@ Output rules:
 - Return only the revised scoring guideline.
 - Use exactly one fenced code block with triple backticks.
 - Do not include any text before or after the code block."""
+
+
+# Japanese task adaptation: original structure, explicit single-trait scope and 1..5 output.
+EVALUATION_PROMPT_JP = '''あなたは日本語作文の採点者です。
+評価基準に厳密に従い、設問に対する理解力のみを評価してください。評価基準の点数から一つだけ選んでください。
+
+# Essay Prompt
+"""{essay_prompt}"""
+# Response
+"""{response}"""
+# Scoring Guideline
+"""{rubric}"""
+
+# Output format (follow exactly)
+Rationale: 根拠を簡潔に記述してください。
+Rating: 1から5の整数一つのみ（括弧や他の文字を付けない）'''

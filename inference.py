@@ -20,8 +20,8 @@ ASYNC_BATCH_SIZE = int(os.getenv("ASYNC_BATCH_SIZE", "100"))
 ASYNC_CONCURRENCY = int(os.getenv("ASYNC_CONCURRENCY", "40"))
 
 def parse_rating(response, dataset=None):
-    if dataset == 'ASAP2':
-        return reliability.parse_venus_score(response)[0]
+    if dataset in ('ASAP2', 'JP_GLOBAL1'):
+        return reliability.parse_venus_score(response, (1, 5) if dataset == 'JP_GLOBAL1' else (1, 6))[0]
     # Find the substring after 'Rating:' and then extract all numbers from it
     after = re.search(r'Rating:\s*(.*)', response)
     if not after:
@@ -58,7 +58,7 @@ def quality_to_rating(quality, dataset='ets'):
         return mapping.get(quality, None)
     elif dataset.startswith('asap_'):
         return quality  # direct mapping
-    elif dataset == 'ASAP2':
+    elif dataset in ('ASAP2', 'JP_GLOBAL1'):
         return quality  # direct mapping
     else:
         return None
@@ -85,7 +85,7 @@ def rating_to_quality(rating, dataset='ets'):
             return None
     elif dataset.startswith('asap_'):
         return rating  # direct mapping
-    elif dataset == 'ASAP2':
+    elif dataset in ('ASAP2', 'JP_GLOBAL1'):
         return rating  # direct mapping 
     else:
         return None
@@ -108,7 +108,7 @@ def quality_to_desired_rating(quality, dataset='ets'):
         return mapping.get(quality, None)
     elif dataset.startswith('asap_'):
         return quality  # direct mapping
-    elif dataset == 'ASAP2':
+    elif dataset in ('ASAP2', 'JP_GLOBAL1'):
         return quality  # direct mapping
     else:
         return None
@@ -140,7 +140,7 @@ def scoring(llm_judged_response, quality, dataset='ets'):
             return 1
         else:
             return 0
-    elif dataset == 'ASAP2':
+    elif dataset in ('ASAP2', 'JP_GLOBAL1'):
         if parsed_rating == rating:
             return 1
         else:
@@ -166,13 +166,14 @@ def quality_to_score_for_qwk(quality, dataset='ets'):
         return mapping.get(quality, None)
     elif dataset.startswith('asap_'):
         return quality  # direct mapping
-    elif dataset == 'ASAP2':
+    elif dataset in ('ASAP2', 'JP_GLOBAL1'):
         return quality  # direct mapping
     else:
         return None
 
 def parse_new_rubric(response):
-    response = response.replace('```markdown\n', '```\n')
+    # Remove only recognized fence info strings, never a line from the rubric body.
+    response = re.sub(r"```(?:markdown|text|plaintext|md)[ \t]*\r?\n", "```\n", response, flags=re.IGNORECASE)
     pattern = r'```(.*?)```'
     match = re.search(pattern, response, re.DOTALL)
     if match:
@@ -213,13 +214,13 @@ def calculate_accuracy(model_responses, batch, dataset='ets'):
 
 
 def calculate_qwk_for_batch(model_responses, batch, dataset='ets'):
-    if dataset == 'ASAP2':
+    if dataset in ('ASAP2', 'JP_GLOBAL1'):
         pairs = []
         for response, essay in zip(model_responses, batch):
             prediction = parse_rating(response, dataset)
             if prediction is not None:
                 pairs.append((essay["answer"], prediction))
-        return reliability.venus_qwk(pairs, len(batch))
+        return reliability.venus_qwk(pairs, len(batch), (1, 5) if dataset == "JP_GLOBAL1" else (1, 6))
 
     y_true, y_pred = [], []
     valid_count = 0
@@ -247,7 +248,11 @@ def calculate_qwk_for_batch(model_responses, batch, dataset='ets'):
 
 async def evaluate_on_rubric(model_name, params, batch, rubric, evaluation_prompt, dataset, *, log_path=None):
     for data in batch:
-        if dataset == 'ASAP2':
+        if dataset == "JP_GLOBAL1":
+            from agent_prompts import EVALUATION_PROMPT_JP
+            prompt_for_llm = EVALUATION_PROMPT_JP.format(essay_prompt=data["essay_prompt"], response=data["response"], rubric=rubric)
+            data['messages'] = [{"role": "user", "content": prompt_for_llm}]
+        elif dataset == 'ASAP2':
             # essay_prompt = ASAP2_PROMPT.format(
             #     source_text=data["source_text"],
             #     essay_prompt=data["essay_prompt"]
@@ -281,13 +286,21 @@ async def evaluate_on_rubric(model_name, params, batch, rubric, evaluation_promp
         messages = [data['messages'] for data in sub_batch]
         send = partial(get_llm_responses_batch_async, model_name=model_name, config=params, concurrency=ASYNC_CONCURRENCY)
         send = request_journal.scoring_sender(send, sub_batch, messages, i)
-        if dataset == 'ASAP2' and log_path is not None:
-            responses = await reliability.score_batch(send, messages, sub_batch, rubric, parse_rationale, log_path)
+        if dataset in ('ASAP2', 'JP_GLOBAL1') and log_path is not None:
+            if dataset == "JP_GLOBAL1":
+                responses = await reliability.score_batch(send, messages, sub_batch, rubric, parse_rationale, log_path, score_range=(1, 5))
+            else:
+                responses = await reliability.score_batch(send, messages, sub_batch, rubric, parse_rationale, log_path)
         else:
             responses = await send(messages)
         batch_responses.extend(responses)
     accuracy = calculate_accuracy(batch_responses, batch, dataset)
     qwk = calculate_qwk_for_batch(batch_responses, batch, dataset)
+    if dataset == "JP_GLOBAL1" and log_path:
+        import japanese_dataset
+        metrics = japanese_dataset.metrics(batch_responses, batch)
+        metrics.update(qwk=qwk, accuracy=accuracy, rubric_sha256=reliability.rubric_version(rubric), **request_journal.current_scope())
+        reliability.append_records(os.path.join(os.path.dirname(log_path), "metrics.jsonl"), [metrics])
     return batch_responses, accuracy, qwk
 
 
@@ -368,6 +381,13 @@ def prepare_dataset(dataset_name, seed_prompt='expert'):
         train_data, val_data, test_data = prepare_asap_dataset(essay_set)
         current_rubric = prepare_asap_rubric(essay_set, seed_prompt)
         return evaluation_prompt, current_rubric, train_data, val_data, test_data
+    elif dataset_name == 'JP_GLOBAL1':
+        import japanese_dataset
+        from agent_prompts import EVALUATION_PROMPT_JP
+        if seed_prompt != 'expert':
+            raise ValueError("Japanese experiment requires the original expert rubric")
+        train_data, val_data, test_data = japanese_dataset.prepare_dataset()
+        return EVALUATION_PROMPT_JP, japanese_dataset.RUBRIC.read_text(encoding='utf-8'), train_data, val_data, test_data
     elif dataset_name == 'ASAP2':
         current_rubric = prepare_asap2_rubric(seed_prompt)
         train_data, val_data, test_data = prepare_asap2_dataset()
@@ -388,7 +408,7 @@ async def main(args):
         pass
 
     seed = reliability.SEED
-    if args.dataset == 'ASAP2':
+    if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
         if args.train_size != len(train_data):
             raise ValueError("ASAP2 uses the pinned 100-essay Venus optimization split")
     else:
@@ -407,7 +427,7 @@ async def main(args):
     model_name = args.model_name
     params = json.loads(args.api_params) if args.api_params else {"temperature": 1.0, "max_tokens": 8192}
     revision_params = params
-    if args.dataset == 'ASAP2':
+    if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
         if args.api_params is not None:
             raise ValueError("Venus generation parameters are fixed in reliability.py")
         if len(set(args.batch_sizes)) != len(args.batch_sizes):
@@ -420,7 +440,7 @@ async def main(args):
 
     result_dir = str(experiment_paths.output_path(args, "optimization"))
     resume = getattr(args, "resume", False)
-    venus = args.dataset == 'ASAP2'
+    venus = args.dataset in ('ASAP2', 'JP_GLOBAL1')
     if resume and not venus:
         raise ValueError("Checkpoint resume is only supported for ASAP2")
     if not resume:
@@ -437,7 +457,7 @@ async def main(args):
 
 async def optimize(args, result_dir, model_name, params, revision_params,
                    train_data, evaluation_prompt, current_rubric, seed, resume):
-    venus = args.dataset == 'ASAP2'
+    venus = args.dataset in ('ASAP2', 'JP_GLOBAL1')
     rng = random.Random(seed)
     config = None
     next_round = 0
@@ -486,6 +506,9 @@ async def optimize(args, result_dir, model_name, params, revision_params,
         top_k_candidates = [(current_rubric, train_qwk, train_accuracy)]
         best_rubric = current_rubric
         best_train_qwk = train_qwk
+        if args.dataset == "JP_GLOBAL1":
+            import japanese_dataset
+            japanese_dataset.save_round_summary(phase_dir, 0, current_rubric, best_rubric, best_train_qwk, train_qwk)
         if venus:
             checkpoint.save(result_dir, config, 1, top_k_candidates, best_rubric, best_train_qwk, rng, "scored")
         checkpoint.atomic_write(os.path.join(result_dir, 'best_rubric.txt'), best_rubric)
@@ -544,6 +567,10 @@ async def optimize(args, result_dir, model_name, params, revision_params,
                         current_rubric=candidate_rubric,
                         examples=examples_str
                     )
+                if args.dataset == "JP_GLOBAL1":
+                    import japanese_dataset
+                    prompt_for_evolution = ("対象は日本語作文の設問に対する理解力のみです。点数は1～5の整数とし、他の評価次元を追加しないでください。\n"
+                                            + "Essay Prompt:\n" + japanese_dataset.QUESTION + "\n\n" + prompt_for_evolution)
                 # print(prompt_for_evolution)
                 evolution_response = await request_journal.label(get_llm_response_async, round=step_idx+1, stage="revision", mc=mc_idx, parent_position=k_idx, batch_size=batch_size, sampled_essay_ids=[essay["essay_id"] for essay in failed_examples_batch])(
                     [{"role": "user", "content": prompt_for_evolution}],
@@ -599,6 +626,9 @@ async def optimize(args, result_dir, model_name, params, revision_params,
         # evolve_results = await asyncio.gather(*evolve_tasks) # it easily exceeds rate limits
         if evolved_count == 0:
             print("No new rubrics evolved in this step.")
+            if args.dataset == "JP_GLOBAL1":
+                import japanese_dataset
+                japanese_dataset.save_round_summary(phase_dir, step + 1, top_k_candidates[0][0], best_rubric, best_train_qwk, top_k_candidates[0][1])
             if venus:
                 checkpoint.atomic_write(os.path.join(phase_dir, "status.txt"), "No new candidates\n")
                 checkpoint.save(result_dir, config, step + 2, top_k_candidates, best_rubric, best_train_qwk, rng, "no_candidates")
@@ -669,6 +699,9 @@ async def optimize(args, result_dir, model_name, params, revision_params,
         if best_candidate_qwk > best_train_qwk:
             best_train_qwk = best_candidate_qwk
             best_rubric = top_k_candidates[0][0]
+        if args.dataset == "JP_GLOBAL1":
+            import japanese_dataset
+            japanese_dataset.save_round_summary(phase_dir, step + 1, top_k_candidates[0][0], best_rubric, best_train_qwk, top_k_candidates[0][1])
         if venus:
             checkpoint.save(result_dir, config, step + 2, top_k_candidates, best_rubric, best_train_qwk, rng, "scored")
         checkpoint.atomic_write(os.path.join(result_dir, 'best_rubric.txt'), best_rubric)
@@ -692,7 +725,7 @@ if __name__ == "__main__":
 
     parser.add_argument('--seed_prompt', type=str, choices=['simplest', 'simple', 'expert', 'self'], default='expert')
     parser.add_argument('--model_name', type=str, default=reliability.MODEL)
-    parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1','ASAP2'])
+    parser.add_argument('--dataset', type=str, default='asap_1', choices=['ets', 'ets3', 'asap_1','ASAP2', 'JP_GLOBAL1'])
     parser.add_argument('--api_params', type=str, default=None)
     parser.add_argument('--train_size', type=int, default=100)
     experiment_paths.add_arguments(parser)

@@ -51,21 +51,48 @@ class PathTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Ollama-only"):
             paths.require_local_provider(argparse.Namespace(provider="sub2api"))
 
-    def test_algorithm_ast_and_prompt_files_unchanged(self):
-        for name in ("agent_prompts.py","rubric_prompts.py","utils.py"):
-            original=subprocess.check_output(["git","show","af7299d:"+name],cwd=paths.ROOT).decode("utf-8")
-            self.assertEqual(original.splitlines(),(paths.ROOT/name).read_text(encoding="utf-8").splitlines())
-        original=subprocess.check_output(["git","show","af7299d:inference.py"],cwd=paths.ROOT).decode("utf-8")
-        def functions(source):
-            from recovery_migration import protected_functions
-            return {name:value for name,value in protected_functions(source).items() if name!="main"}
-        self.assertEqual(functions(original),functions((paths.ROOT/"inference.py").read_text(encoding="utf-8")))
-        original=subprocess.check_output(["git","show","af7299d:reliability.py"],cwd=paths.ROOT).decode("utf-8")
+    def test_english_prompts_sampler_and_selection_unchanged(self):
+        def historic(name):
+            return subprocess.check_output(["git","show","af7299d:"+name],cwd=paths.ROOT).decode("utf-8")
+        for name in ("rubric_prompts.py", "utils.py"):
+            self.assertEqual(historic(name).splitlines(), (paths.ROOT/name).read_text(encoding="utf-8").splitlines())
+        def constants(source):
+            return {n.targets[0].id: ast.literal_eval(n.value) for n in ast.parse(source).body
+                    if isinstance(n,ast.Assign) and isinstance(n.targets[0],ast.Name)}
+        old=constants(historic("agent_prompts.py")); new=constants((paths.ROOT/"agent_prompts.py").read_text(encoding="utf-8"))
+        self.assertEqual(old,{k:new[k] for k in old})
         def method(source,name):
             return next(ast.dump(n,include_attributes=False) for n in ast.parse(source).body
                         if isinstance(n,ast.FunctionDef) and n.name==name)
-        for name in ("parse_venus_score","venus_qwk","sample_errors"):
-            self.assertEqual(method(original,name),method((paths.ROOT/"reliability.py").read_text(encoding="utf-8"),name))
+        current=(paths.ROOT/"reliability.py").read_text(encoding="utf-8")
+        self.assertEqual(method(historic("reliability.py"),"sample_errors"),method(current,"sample_errors"))
+        # Differential regression of the generalized parser/QWK at English defaults.
+        ns={};exec(historic("reliability.py"),ns)
+        for token in ("1","2","3","4","5","6","0","7","05","5.0","-1",""):
+            self.assertEqual(ns["parse_venus_score"]("Rating: "+token),reliability.parse_venus_score("Rating: "+token))
+        for pairs in ([(1,3),(3,1),(6,6)],[(1,6),(6,1)],[(1,1)]*10):
+            self.assertEqual(ns["venus_qwk"](pairs,len(pairs)),reliability.venus_qwk(pairs,len(pairs)))
+        old_source=historic("inference.py"); new_source=(paths.ROOT/"inference.py").read_text(encoding="utf-8")
+        class EnglishView(ast.NodeTransformer):
+            def visit_If(self,node):
+                test=node.test
+                if (isinstance(test,ast.Compare) and len(test.ops)==1 and isinstance(test.ops[0],ast.Eq)
+                        and isinstance(test.comparators[0],ast.Constant) and test.comparators[0].value=="JP_GLOBAL1"):
+                    return [self.visit(n) for n in node.orelse]
+                return self.generic_visit(node)
+            def visit_Compare(self,node):
+                node=self.generic_visit(node)
+                if (len(node.ops)==1 and isinstance(node.ops[0],ast.In) and isinstance(node.comparators[0],ast.Tuple)
+                        and [getattr(n,"value",None) for n in node.comparators[0].elts]==["ASAP2","JP_GLOBAL1"]):
+                    node.ops=[ast.Eq()];node.comparators=[ast.Constant(value="ASAP2")]
+                return node
+        from recovery_migration import protected_functions
+        projected=ast.unparse(ast.fix_missing_locations(EnglishView().visit(ast.parse(new_source))))
+        self.assertEqual(protected_functions(old_source)["optimize"],protected_functions(projected)["optimize"])
+        # Ranking, acceptance and Monte Carlo seed calculation are protected literally.
+        for marker in ("top_k_candidates = sorted(","if best_candidate_qwk >", "derived_seed =", "batch_idx = reliability.sample_errors("):
+            extract=lambda text:[line.strip() for line in text.splitlines() if line.strip().startswith(marker)]
+            self.assertEqual(extract(old_source),extract(new_source))
 
     def test_historical_manifests_and_sqlite_readonly(self):
         manifest=json.loads((paths.ROOT/"docs/实验目录迁移校验.json").read_text(encoding="utf-8-sig"))
