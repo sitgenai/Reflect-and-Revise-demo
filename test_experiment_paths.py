@@ -145,11 +145,15 @@ class EvaluationTests(unittest.IsolatedAsyncioTestCase):
             args.method="zero_shot"; args.test_size=None
             args.optimization_run_id=args.run_id
             args.run_id="venus-ollama-20261120-02"
-            await evaluate.main(args)
+            heldout=[dict(essay_id=f"heldout-{i}",essay_prompt="",response=f"Heldout {i}",answer=i%4+1) for i in range(302)]
+            training=[dict(essay_id=f"train-{i}",essay_prompt="",response=f"Train {i}",answer=i%4+1) for i in range(100)]
+            with patch.object(inference,"prepare_dataset",return_value=("","Test Rubric",training,[],heldout)):
+                await evaluate.main(args)
             output=paths.output_path(args,"evaluation")
             self.assertEqual((output/"rubric.txt").read_text(),state["best_rubric"])
             config=json.loads((output/"run_config.json").read_text())
             self.assertEqual(config["source_rubric_sha256"],reliability.rubric_version("Test Rubric"))
             self.assertTrue((output/"scoring.jsonl").is_file())
-            with self.assertRaises(FileExistsError):
-                await evaluate.main(args)
+            with patch.object(inference,"prepare_dataset",return_value=("","Test Rubric",training,[],heldout)):
+                with self.assertRaises(FileExistsError):
+                    await evaluate.main(args)

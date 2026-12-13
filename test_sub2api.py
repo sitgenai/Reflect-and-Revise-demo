@@ -306,11 +306,14 @@ class EntryPointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(calls),9)
             eval_args=dict(base,run_id="venus-sub2api-20261120-02",
                 optimization_run_id=base["run_id"],method="zero_shot",test_size=None)
-            await evaluate.main(argparse.Namespace(**eval_args))
+            heldout=[dict(essay_id=f"heldout-{i}",essay_prompt="",response=f"SMOKE-ESSAY-{1 if i%2==0 else 6}",answer=1 if i%2==0 else 6) for i in range(302)]
+            training=[dict(essay_id=f"train-{i}",essay_prompt="",response=f"Train {i}",answer=1 if i%2==0 else 6) for i in range(100)]
+            with patch.object(inference,"prepare_dataset",return_value=("","Test Rubric",training,[],heldout)):
+                await evaluate.main(argparse.Namespace(**eval_args))
             evaluation=experiment_paths.run_path("gpt-5p6-sol","evaluation",eval_args["run_id"])
             self.assertEqual((evaluation/"rubric.txt").read_text(),"CUSTOM-REVISION-OK")
             self.assertEqual(float((evaluation/"qwk.txt").read_text()),1)
-            self.assertEqual(len(calls),11)
+            self.assertEqual(len(calls),311)
 
     async def test_changed_model_and_parameters_have_different_identities(self):
         with patch.dict("os.environ",ENV):

@@ -84,128 +84,39 @@ def return_inference_rubric_path(args, model_name):
 @llm_provider.provider_entry
 async def main(args):
     experiment_paths.validate_provider(args)
-    evaluation_prompt, current_rubric, train_data, val_data, test_data = prepare_dataset(args.dataset, args.seed_prompt)
     if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
-        if args.test_size is not None or args.method != 'zero_shot' or args.api_params is not None:
-            raise ValueError("Venus evaluation uses the entire pinned test set and fixed zero-shot scoring parameters")
-        config = reliability.run_config(args)
+        from independent_evaluation import run
+        return await run(args, evaluate_on_rubric)
+    evaluation_prompt, current_rubric, train_data, _, test_data = prepare_dataset(args.dataset, args.seed_prompt)
     if args.test_size is not None:
         test_data = test_data[:args.test_size]
-    if args.optimize_method == 'no_optimize':
-        pass  # use the provided rubric as is
-    else:
-        rubric_path = return_inference_rubric_path(args, args.model_name)
-        if rubric_path is not None:
-            if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
-                training = json.loads(Path(rubric_path).with_name("run_config.json").read_text(encoding="utf-8"))
-                checkpoint_path = Path(rubric_path).with_name("checkpoint.json")
-                if checkpoint_path.exists():
-                    state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
-                    if state["next_round"] != training["arguments"]["iteration"] + 1:
-                        raise ValueError("Optimization has unfinished rounds")
-                    current_rubric = state["best_rubric"]
-                for key in ("split_sha256", "runtime", "scoring_params"):
-                    if training[key] != config[key]:
-                        raise ValueError(f"Training and evaluation differ in {key}")
-            if args.dataset not in ('ASAP2', 'JP_GLOBAL1') or not checkpoint_path.exists():
-                with open(rubric_path, 'r', encoding="utf-8") as f:
-                    current_rubric = f.read()
-        else:
-            raise ValueError(f"No rubric found for dataset={args.dataset}, model_name={args.model_name}, method={args.optimize_method}, seed_prompt={args.seed_prompt}")
-
-
-
-    # few-shot examples
+    if args.optimize_method != 'no_optimize':
+        current_rubric = Path(return_inference_rubric_path(args, args.model_name)).read_text(encoding='utf-8')
+    examples = ''
     if 'few_shot' in args.method:
         evaluation_prompt = FEW_SHOT_EVALUATION_PROMPT
-        train_examples = make_examples_for_few_shot_evolution(train_data[:args.few_shot_num], args.dataset)
-        examples = '\n'.join(train_examples)
-    else:
-        examples = ''
-        
-
-    model_name = args.model_name
-    params = (
-        reliability.SCORING_PARAMS.copy() if args.dataset in ('ASAP2', 'JP_GLOBAL1')
-        else json.loads(args.api_params or '{"temperature":0.8,"max_tokens":8192}')
-    )
-    if args.optimize_method != 'no_optimize':
-        run_name = f'{args.method}_{build_inference_run_name(args, include_sampling=True)}'
-    else:
-        run_name = f'{args.method}_{args.optimize_method.split("_")[0]}_{args.seed_prompt}'
-    result_dir = str(experiment_paths.output_path(args, "evaluation"))
-    if getattr(args, "resume", False):
-        if args.dataset != "JP_GLOBAL1" or not os.path.isdir(result_dir):
-            raise ValueError("Evaluation resume requires an existing Japanese run")
-        if os.path.exists(os.path.join(result_dir, "qwk.txt")):
-            raise ValueError("Evaluation already completed")
-    else:
-        os.makedirs(result_dir, exist_ok=False)
+        examples = '\n'.join(make_examples_for_few_shot_evolution(train_data[:args.few_shot_num], args.dataset))
+    params = json.loads(args.api_params or '{"temperature":0.8,"max_tokens":8192}')
+    run_name = (f'{args.method}_{build_inference_run_name(args)}' if args.optimize_method != 'no_optimize'
+                else f'{args.method}_no_{args.seed_prompt}')
+    result_dir = str(experiment_paths.output_path(args, 'evaluation'))
+    os.makedirs(result_dir, exist_ok=False)
     llm_provider.set_log_directory(result_dir)
-    if args.dataset in ('ASAP2', 'JP_GLOBAL1') and args.optimize_method != 'no_optimize':
-        config["source_optimization"] = str(experiment_paths.source_optimization(args).relative_to(experiment_paths.ROOT))
-        config["source_rubric_sha256"] = reliability.rubric_version(current_rubric)
-    log_path = None
-    if args.dataset in ('ASAP2', 'JP_GLOBAL1'):
-        if args.dataset == "JP_GLOBAL1":
-            config = checkpoint.enrich_config(config, ASYNC_BATCH_SIZE, ASYNC_CONCURRENCY)
-        if not getattr(args, "resume", False):
-            reliability.write_config(result_dir, config)
-        else:
-            recorded = json.loads(Path(result_dir, "run_config.json").read_text(encoding="utf-8"))
-            if any(recorded.get(k) != config.get(k) for k in (recorded.keys() | config.keys()) - {"git_head"}):
-                raise ValueError("Evaluation resume configuration mismatch")
-            config = recorded
-        log_path = os.path.join(result_dir, 'scoring.jsonl')
-    # save rubric
-    with open(os.path.join(result_dir, 'rubric.txt'), 'w', encoding="utf-8") as f:
-        f.write(current_rubric)
-    
+    Path(result_dir, 'rubric.txt').write_text(current_rubric, encoding='utf-8')
     params['user'] = f'eval_{args.dataset}_{args.model_name.replace("/", "_")}_{run_name}'
-        
     if 'few_shot' in args.method:
-        model_responses, test_accuracy, test_qwk = await evaluate_on_rubric_few_shot(
-            model_name, params, test_data, current_rubric,
-            evaluation_prompt, examples, args.dataset)
+        responses, accuracy, qwk = await evaluate_on_rubric_few_shot(args.model_name, params,
+            test_data, current_rubric, evaluation_prompt, examples, args.dataset)
     else:
-        if args.dataset == "JP_GLOBAL1":
-            import request_journal
-            with checkpoint.exclusive_writer(result_dir):
-                async with request_journal.experiment(result_dir, args):
-                    request_journal.bind_config(config)
-                    with request_journal.scope(round=0, stage="evaluation"):
-                        model_responses, test_accuracy, test_qwk = await evaluate_on_rubric(
-                            model_name, params, test_data, current_rubric, evaluation_prompt, args.dataset, log_path=log_path)
-        else:
-            model_responses, test_accuracy, test_qwk = await evaluate_on_rubric(
-                model_name, params, test_data, current_rubric,
-                evaluation_prompt, args.dataset, log_path=log_path)
-    
-    if args.dataset == "JP_GLOBAL1":
-        import japanese_dataset
-        metrics = japanese_dataset.metrics(model_responses, test_data)
-        metrics.update(qwk=test_qwk, accuracy=test_accuracy, split="independent_test")
-        with open(os.path.join(result_dir, "metrics.json"), "w", encoding="utf-8") as output:
-            json.dump(metrics, output, ensure_ascii=False, indent=2, allow_nan=False)
-    results = []
-    for model_response, data in zip(model_responses, test_data):
-        essay_prompt, essay_response, annotated_score = data['essay_prompt'], data['response'], data['answer']
-        save_dict = {
-            'essay_prompt': essay_prompt,
-            'essay_response': essay_response,
-            'annotated_score': annotated_score,
-            'model_response': model_response
-        }
-        results.append(save_dict)
-    # save results
-    with open(os.path.join(result_dir, 'results.jsonl'), 'w', encoding="utf-8") as f:
-        for r in results:
-            f.write(json.dumps(r) + '\n')
-    
-    with open(os.path.join(result_dir, 'accuracy.txt'), 'w', encoding="utf-8") as f:
-        f.write(str(test_accuracy))
-    with open(os.path.join(result_dir, 'qwk.txt'), 'w', encoding="utf-8") as f:
-        f.write(str(test_qwk))
+        responses, accuracy, qwk = await evaluate_on_rubric(args.model_name, params,
+            test_data, current_rubric, evaluation_prompt, args.dataset)
+    with Path(result_dir, 'results.jsonl').open('w', encoding='utf-8') as output:
+        for response, essay in zip(responses, test_data):
+            output.write(json.dumps(dict(essay_prompt=essay['essay_prompt'], essay_response=essay['response'],
+                annotated_score=essay['answer'], model_response=response))+'\n')
+    Path(result_dir, 'accuracy.txt').write_text(str(accuracy), encoding='utf-8')
+    Path(result_dir, 'qwk.txt').write_text(str(qwk), encoding='utf-8')
+
 
 if __name__ == "__main__":
     import argparse

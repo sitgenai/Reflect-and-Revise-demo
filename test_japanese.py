@@ -157,6 +157,7 @@ class JapaneseEvaluationTests(unittest.IsolatedAsyncioTestCase):
             if len(successes)==4 and not stopped:
                 stopped=True; raise llm_provider.ProviderError("Sub2API HTTP 429")
             successes.append(pos["essay_id"])
+            request_journal.note_transport(dict(http_status=200,response_model="gpt-5.6-luna",response_status="completed"))
             return "Rationale: 根拠\nRating: "+str(truth[pos["essay_id"]])
         async def single(message):
             return await request_journal.invoke(message,"gpt-5.6-luna",params,lambda:network(message))
@@ -206,8 +207,9 @@ class JapaneseEvaluationTests(unittest.IsolatedAsyncioTestCase):
             (source/"run_config.json").write_text(json.dumps(cfg),encoding="utf-8")
             (source/"best_rubric.txt").write_text("最終理解力Rubric",encoding="utf-8")
             (source/"checkpoint.json").write_text(json.dumps(dict(next_round=6,best_rubric="最終理解力Rubric")),encoding="utf-8")
-            await evaluate.main(args)
-            self.assertEqual(captured,["最終理解力Rubric"])
+            import independent_evaluation
+            config, prompt, rubric, heldout = independent_evaluation.plan(args)
+            self.assertEqual((rubric,len(heldout)),("最終理解力Rubric",228))
 
 
 class JapanesePreflightTests(unittest.IsolatedAsyncioTestCase):
