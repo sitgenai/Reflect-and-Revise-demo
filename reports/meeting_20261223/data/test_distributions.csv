@@ -1,0 +1,23 @@
+﻿model,rubric,score,human_n,predicted_n
+Luna EN,initial,1,35,6
+Luna EN,initial,2,111,50
+Luna EN,initial,3,89,215
+Luna EN,initial,4,54,31
+Luna EN,initial,5,11,0
+Luna EN,initial,6,2,0
+Luna EN,best,1,35,14
+Luna EN,best,2,111,93
+Luna EN,best,3,89,128
+Luna EN,best,4,54,63
+Luna EN,best,5,11,4
+Luna EN,best,6,2,0
+Luna JA,initial,1,0,0
+Luna JA,initial,2,70,48
+Luna JA,initial,3,116,70
+Luna JA,initial,4,40,96
+Luna JA,initial,5,2,14
+Luna JA,best,1,0,0
+Luna JA,best,2,70,70
+Luna JA,best,3,116,104
+Luna JA,best,4,40,53
+Luna JA,best,5,2,1

@@ -1,0 +1,7 @@
+﻿model,baseline_qwk,baseline_mae,baseline_n,best_round,best_qwk,best_mae,best_n,delta_qwk,delta_mae,best_rubric_source
+Qwen2.5 7B,0.23768939393939392,0.99,100,5,0.2563482466747279,1.32,100,0.018658852735333964,0.33000000000000007,experiments/qwen2p5-7b/optimization/trial_asap2-venus-original-t5-k3-m4-b4-8-12-01/round_005/best_rubric/step_5_top1.txt
+Llama3.1 8B,0.4151376146788991,0.72,100,5,0.5929018789144049,0.64,100,0.17776426423550584,-0.07999999999999996,experiments/llama3p1-8b/optimization/llama-venus-five-20261117/round_005/best_rubric/step_5_top1.txt
+Gemma3 12B,0.31667586968525674,0.73,100,2,0.397923110914715,0.77,100,0.08124724122945826,0.040000000000000036,experiments/gemma3-12b/optimization/asap2-venus-ollama-20261120-01/round_002/best_rubric/step_2_top1.txt
+Phi-4 14B,0.33501259445843834,1.0729166666666667,96,3,0.41624365482233505,0.8061224489795918,98,0.08123106036389671,-0.2667942176870749,experiments/phi4-14b/optimization/asap2-venus-ollama-20261125-01/round_003/best_rubric/step_3_top1.txt
+Luna EN,0.26769141531322505,0.79,100,5,0.6821592330137558,0.55,100,0.41446781770053076,-0.24,experiments/gpt-5p6-luna/optimization/asap2-venus-sub2api-20261129-01/round_005/best_rubric/step_5_top1.txt
+Luna JA,0.44975763133761304,0.58,100,3,0.7655792146903693,0.22,100,0.31582158335275623,-0.36,experiments/gpt-5p6-luna/optimization/jp-global1-sub2api-20261206-01/round_003/best_rubric/step_3_top1.txt
