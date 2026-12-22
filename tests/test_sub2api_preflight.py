@@ -9,10 +9,10 @@ from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 import experiment_paths
 import inference
-from test_sub2api import Response, ENV
+from tests.test_sub2api import Response, ENV
 
 spec = importlib.util.spec_from_file_location("manual_preflight",
-    Path(__file__).parent/"scripts/sub2api_preflight.py")
+    Path(__file__).resolve().parents[1]/"scripts/sub2api_preflight.py")
 manual = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(manual)
 

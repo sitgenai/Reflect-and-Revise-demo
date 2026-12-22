@@ -215,8 +215,8 @@ class JapaneseEvaluationTests(unittest.IsolatedAsyncioTestCase):
 class JapanesePreflightTests(unittest.IsolatedAsyncioTestCase):
     async def test_five_mocked_requests_use_responses_and_journal(self):
         import importlib.util
-        from test_sub2api import Response
-        spec=importlib.util.spec_from_file_location("jp_preflight",Path(__file__).with_name("scripts")/"japanese_preflight.py")
+        from tests.test_sub2api import Response
+        spec=importlib.util.spec_from_file_location("jp_preflight",Path(__file__).resolve().parents[1]/"scripts"/"japanese_preflight.py")
         preflight=importlib.util.module_from_spec(spec);spec.loader.exec_module(preflight)
         calls=[]
         class Session:

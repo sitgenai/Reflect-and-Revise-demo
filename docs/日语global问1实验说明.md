@@ -99,7 +99,7 @@ $evalArgs = @(
 ```
 
 上节直接调用Python的命令为前台运行；2026-12-07新增的独立后台入口见下节。
-相关核心离线回归实际命令：`python -B -X utf8 -m unittest test_japanese test_checkpoint test_request_journal test_sub2api test_sub2api_preflight test_venus_reliability -q`，72/72通过。
+整理前的相关核心离线回归实际命令：`python -B -X utf8 -m unittest test_japanese test_checkpoint test_request_journal test_sub2api test_sub2api_preflight test_venus_reliability -q`，72/72通过。
 
 ## 2026-12-07 后台启动与解析修复
 

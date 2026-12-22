@@ -18,7 +18,7 @@ import inference
 import llm_provider as provider
 import request_journal as journal
 import recovery_migration
-from test_sub2api import ENV, PARAMS, MESSAGES, Response, using
+from tests.test_sub2api import ENV, PARAMS, MESSAGES, Response, using
 
 
 POSITION = dict(run_id="fixture",round=1,stage="parent_scoring",mc=0,
@@ -237,7 +237,7 @@ class EndToEndTests(unittest.IsolatedAsyncioTestCase):
 
 class MigrationTests(unittest.TestCase):
     def test_explicit_migration_preserves_completed_state_and_archives_bytes(self):
-        root=Path(__file__).resolve().parent
+        root=Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:
             fixture=Path(directory)
             for name in ("inference.py","agent_prompts.py","rubric_prompts.py","utils.py","reliability.py"):
@@ -284,7 +284,7 @@ class MigrationTests(unittest.TestCase):
                                  hashlib.sha256(b"").hexdigest())
 
     def test_algorithm_guard_rejects_real_calculation_change(self):
-        root=Path(__file__).resolve().parent
+        root=Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:
             altered=Path(directory)
             for name in ("inference.py","agent_prompts.py","rubric_prompts.py","utils.py","reliability.py"):

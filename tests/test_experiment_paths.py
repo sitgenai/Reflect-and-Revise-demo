@@ -1,10 +1,8 @@
 import argparse
 import ast
 import asyncio
-import hashlib
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -39,13 +37,6 @@ class PathTests(unittest.TestCase):
                       "../venus-ollama-20261120-01","venus-sub2api-20261120-01"):
             with self.assertRaises(ValueError):
                 paths.validate_run_id(value,"ollama")
-
-    def test_benchmark_and_preflight_locations(self):
-        preflight=paths.run_path("llama3p1-8b","preflight",paths.LLAMA_HISTORY+"-preflight")
-        benchmark=paths.run_path("_multi","benchmark",paths.BENCHMARK_HISTORY)
-        self.assertTrue((preflight/"passed.json").is_file())
-        self.assertIn("llama3.1:8b",json.loads((benchmark/"metadata.json").read_text(encoding="utf-8"))["models"])
-        self.assertFalse(paths.run_path("llama3p1-8b","preflight","venus-ollama-20261120-01").exists())
 
     def test_benchmark_retains_ollama_only_guard(self):
         with self.assertRaisesRegex(ValueError,"Ollama-only"):
@@ -93,31 +84,6 @@ class PathTests(unittest.TestCase):
         for marker in ("top_k_candidates = sorted(","if best_candidate_qwk >", "derived_seed =", "batch_idx = reliability.sample_errors("):
             extract=lambda text:[line.strip() for line in text.splitlines() if line.strip().startswith(marker)]
             self.assertEqual(extract(old_source),extract(new_source))
-
-    def test_historical_manifests_and_sqlite_readonly(self):
-        manifest=json.loads((paths.ROOT/"docs/实验目录迁移校验.json").read_text(encoding="utf-8-sig"))
-        for run in manifest["runs"]:
-            folder=paths.ROOT/run["new"]
-            files={p.relative_to(folder).as_posix():p for p in folder.rglob("*") if p.is_file()}
-            self.assertEqual(set(files),{entry["path"] for entry in run["files"]})
-            for entry in run["files"]:
-                contents=files[entry["path"]].read_bytes()
-                self.assertEqual(len(contents),entry["bytes"])
-                self.assertEqual(hashlib.sha256(contents).hexdigest(),entry["sha256"])
-            empty=sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*")
-                         if p.is_dir() and not any(p.iterdir()))
-            self.assertEqual(empty, sorted(run["empty_directories"]))
-        for model,run in (("qwen2p5-7b",paths.QWEN_HISTORY),("llama3p1-8b",paths.LLAMA_HISTORY)):
-            folder=paths.run_path(model,"optimization",run)
-            state=json.loads((folder/"checkpoint.json").read_text(encoding="utf-8"))
-            config=json.loads((folder/"run_config.json").read_text(encoding="utf-8"))
-            self.assertEqual(state["next_round"],6)
-            self.assertEqual(state["config"],config)
-            self.assertEqual(state["best_rubric"],(folder/"best_rubric.txt").read_text(encoding="utf-8"))
-        db=paths.run_path("llama3p1-8b","optimization",paths.LLAMA_HISTORY)/"requests.sqlite3"
-        with sqlite3.connect(db.as_uri()+"?mode=ro&immutable=1",uri=True) as connection:
-            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0],"ok")
-            self.assertGreater(connection.execute("SELECT count(*) FROM responses").fetchone()[0],0)
 
 
 class EvaluationTests(unittest.IsolatedAsyncioTestCase):

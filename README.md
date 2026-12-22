@@ -51,10 +51,16 @@ Phi-4では一部の応答に得点がなく、有効件数は初期96件、採�
 
 - `inference.py`、`evaluate.py`：Rubricの最適化と採点評価。
 - `independent_evaluation.py`、`independent_suite.py`：固定分割での独立テストと中断再開。
-- `scripts/`、`test_*.py`：実行・監視用スクリプトとオフライン検証。
+- `scripts/`、`tests/`：実行・監視用スクリプトとオフライン検証。
 - `dataset/`、`rubrics/`：ローカルのデータと採点基準。固定分割はルートのJSONに記録。
 - `experiments/`：実行設定、採点結果、チェックポイント。
 - `docs/`、`reports/`：実行手順と研究報告。
+
+プロジェクト直下からオフラインテストを実行する。
+
+~~~powershell
+& "..\Reflect-and-Revise-demo\.venv\Scripts\python.exe" -B -X utf8 -m unittest discover -q
+~~~
 
 ## 研究報告
 

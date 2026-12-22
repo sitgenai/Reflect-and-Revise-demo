@@ -45,9 +45,9 @@ GPT根入口使用轮级恢复，尚无GPT请求级SQLite回放入口。中断�
 ## 离线测试与真实Smoke Test
 
 ~~~powershell
-.\.venv\Scripts\python.exe -B -m unittest -v test_sub2api test_checkpoint test_venus_reliability test_experiment_paths
+& "..\Reflect-and-Revise-demo\.venv\Scripts\python.exe" -B -X utf8 -m unittest -v tests.test_sub2api tests.test_checkpoint tests.test_venus_reliability tests.test_experiment_paths
 Push-Location experiments/cross_model_evaluation
-..\..\.venv\Scripts\python.exe -B -m unittest -v test_independent
+& "..\..\..\Reflect-and-Revise-demo\.venv\Scripts\python.exe" -B -m unittest -v test_independent
 Pop-Location
 ~~~
 
@@ -162,9 +162,9 @@ unknown表示上游可能完成但本地结果未知；手动resume允许重新�
 
 离线测试：
 ~~~powershell
-.\.venv\Scripts\python.exe -B -X utf8 -m unittest -q test_request_journal test_sub2api test_sub2api_preflight test_checkpoint test_venus_reliability test_experiment_paths
+& "..\Reflect-and-Revise-demo\.venv\Scripts\python.exe" -B -X utf8 -m unittest -q tests.test_request_journal tests.test_sub2api tests.test_sub2api_preflight tests.test_checkpoint tests.test_venus_reliability tests.test_experiment_paths
 Push-Location experiments/cross_model_evaluation
-..\..\.venv\Scripts\python.exe -B -X utf8 -m unittest -q test_independent
+& "..\..\..\Reflect-and-Revise-demo\.venv\Scripts\python.exe" -B -X utf8 -m unittest -q test_independent
 Pop-Location
 ~~~
 

@@ -18,7 +18,7 @@ import japanese_dataset as jp
 import llm_provider
 import request_journal as journal
 
-ROOT=Path(__file__).resolve().parent
+ROOT=Path(__file__).resolve().parents[1]
 
 def module(name):
     spec=importlib.util.spec_from_file_location(name,ROOT/"scripts"/(name+".py"))

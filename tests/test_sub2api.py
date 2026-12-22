@@ -226,7 +226,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fingerprint_and_sqlite_provider_isolation(self):
         # Import the existing Journal without invoking its CLI or model requests.
-        folder=Path(__file__).resolve().parent/"experiments/cross_model_evaluation"
+        folder=Path(__file__).resolve().parents[1]/"experiments/cross_model_evaluation"
         sys.path.insert(0,str(folder))
         try:
             from independent import Journal
